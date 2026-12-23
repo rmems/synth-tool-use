@@ -1,7 +1,7 @@
 # synth-tool-use
 
-Benign function-calling and tool-use examples belong here, using synthetic fixtures with explicit inputs, expected outputs, and tool contracts.
+A small offline Rust library simulates inventory discovery in pages, a schema revision introducing an optional category, and restart from an in-memory snapshot. The fixture is project-authored synthetic data. With seed 42, the test finds erasers on the second page and sets their category to stationery. It checks that pencils and notebooks remain identical to their original records after revision and restart. The test runs the full scenario twice and compares the results with each other and with an independently specified final inventory.
 
-Synthetic Factory (synthetic-factory) is the source for selective extraction into this repository. Its long-term architecture remains open. No content has been extracted during this initialization.
+Run `cargo test`, `cargo fmt --check`, and `cargo clippy --all-targets -- -D warnings`.
 
-This repository currently contains only this README. No datasets or training eligibility are established yet.
+This pilot has no server, network access, persistent storage, external service, real recovery, dataset generation, or training eligibility. Restart models ownership transfer of an in-memory snapshot, not process persistence. The fixture is illustrative and does not establish production tool behavior.
