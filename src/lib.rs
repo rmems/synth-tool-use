@@ -54,12 +54,15 @@ impl Simulator {
         )
     }
 
-    /// Migrate the fixture to revision 2, adding a category to each item.
-    pub fn revise(&mut self) {
-        for item in &mut self.items {
-            item.category = Some("stationery");
-        }
+    /// Move to revision 2 and populate the category for the selected item.
+    /// Returns whether the item was found.
+    pub fn revise(&mut self, item_id: u32) -> bool {
+        let Some(item) = self.items.iter_mut().find(|item| item.id == item_id) else {
+            return false;
+        };
+        item.category = Some("stationery");
         self.revision = 2;
+        true
     }
 
     /// Restart from an owned snapshot, without touching external state.
@@ -76,11 +79,19 @@ mod tests {
         let mut simulator = Simulator::seeded(42);
         let (first, next) = simulator.page(0, 2);
         assert_eq!(first.iter().map(|item| item.id).collect::<Vec<_>>(), [1, 2]);
+        let neighbors = first.to_vec();
         let (second, next) = simulator.page(next.unwrap(), 2);
         assert_eq!(second.iter().map(|item| item.id).collect::<Vec<_>>(), [3]);
         assert_eq!(next, None);
-        simulator.revise();
-        Simulator::restart(simulator.clone())
+        assert_eq!(simulator.revision, 1);
+        for item in &simulator.items {
+            assert_eq!(item.category, None, "category for item {}", item.id);
+        }
+        let target_id = second[0].id;
+        assert!(simulator.revise(target_id));
+        let restarted = Simulator::restart(simulator.clone());
+        assert_eq!(restarted.page(0, 2).0, neighbors);
+        restarted
     }
 
     #[test]
@@ -96,13 +107,13 @@ mod tests {
                         id: 1,
                         name: "pencils",
                         quantity: 10,
-                        category: Some("stationery")
+                        category: None
                     },
                     Item {
                         id: 2,
                         name: "notebooks",
                         quantity: 5,
-                        category: Some("stationery")
+                        category: None
                     },
                     Item {
                         id: 3,
