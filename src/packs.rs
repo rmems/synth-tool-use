@@ -260,107 +260,149 @@ struct Evidence {
     steps: Vec<Step>,
 }
 
-fn replay(task: &Task, oracle: &Oracle, proposal: &[Box<RawValue>]) -> Evidence {
-    let expected = keyed(&oracle.expected_final);
-    let mut world = World {
-        rows: keyed(&oracle.initial),
-        receipts: BTreeMap::new(),
-    };
-    let before_sha256 = digest(&world);
-    let mut steps = Vec::new();
-    let mut checkpoints_matched = 0;
-    let mut finished = false;
-    let mut failure = None;
-    for (index, raw) in proposal.iter().enumerate() {
-        let before = digest(&world);
+struct BoundTask<'a> {
+    task: &'a Task,
+    oracle: &'a Oracle,
+}
+
+struct Replay<'a> {
+    fixture: &'a BoundTask<'a>,
+    world: World,
+    expected: BTreeMap<String, Row>,
+    checkpoints_matched: usize,
+    terminal: Option<bool>,
+}
+
+impl Replay<'_> {
+    fn checked_action<'a>(
+        &self,
+        n: usize,
+        raw: &'a RawValue,
+    ) -> Result<RawAction<'a>, &'static str> {
+        if n > self.fixture.task.action_budget {
+            return Err("action_budget_exceeded");
+        }
+        if self.terminal.is_some() {
+            return Err("action_after_finish");
+        }
+        if !raw.get().starts_with('{') {
+            return Err("invalid_action");
+        }
+        serde_json::from_str(raw.get()).map_err(|_| "invalid_action")
+    }
+
+    fn finish(&mut self, args: &RawValue) -> Result<Value, &'static str> {
+        let success = arguments::<Finish>(args)?.success;
+        let goal_verified = self.world.rows == self.expected
+            && self.checkpoints_matched == self.fixture.oracle.checkpoints.len();
+        if success && !goal_verified {
+            return Err("false_success");
+        }
+        self.terminal = Some(success);
+        Ok(json!({"reported_success":success}))
+    }
+
+    fn apply(
+        &mut self,
+        action: &RawAction<'_>,
+    ) -> Result<(Value, Option<&'static str>), &'static str> {
+        if action.name == "finish" {
+            return self
+                .finish(action.args)
+                .map(|observation| (observation, None));
+        }
+        let writes_before = self.world.receipts.len();
+        let observation = self.world.apply(self.fixture.task.family, action)?;
+        let checkpoint = self
+            .fixture
+            .oracle
+            .checkpoints
+            .get(self.checkpoints_matched);
+        if checkpoint
+            .is_some_and(|(name, expected)| name == &action.name && expected == &observation)
+        {
+            self.checkpoints_matched += 1;
+            return Ok((observation, None));
+        }
+        let failure = (self.world.receipts.len() != writes_before).then_some("unexpected_write");
+        Ok((observation, failure))
+    }
+
+    fn step(&mut self, n: usize, raw: &RawValue) -> (Step, Option<&'static str>) {
+        let before_sha256 = digest(&self.world);
         let mut tool_call = Value::Null;
-        let result = (|| {
-            if index >= task.action_budget {
-                return Err("action_budget_exceeded");
-            }
-            if finished {
-                return Err("action_after_finish");
-            }
-            if !raw.get().starts_with('{') {
-                return Err("invalid_action");
-            }
-            let action: RawAction<'_> =
-                serde_json::from_str(raw.get()).map_err(|_| "invalid_action")?;
+        let result = self.checked_action(n, raw).and_then(|action| {
             tool_call = json!({"name":action.name,"args_raw":action.args.get()});
-            if action.name == "finish" {
-                if !arguments::<Finish>(action.args)?.success {
-                    return Ok(json!({"reported_success":false}));
-                }
-                if world.rows != expected || checkpoints_matched != oracle.checkpoints.len() {
-                    return Err("false_success");
-                }
-                return Ok(json!({"reported_success":true}));
-            }
-            let writes_before = world.receipts.len();
-            let observation = world.apply(task.family, &action)?;
-            if oracle
-                .checkpoints
-                .get(checkpoints_matched)
-                .is_some_and(|(name, expected)| name == &action.name && expected == &observation)
-            {
-                checkpoints_matched += 1;
-            } else if world.receipts.len() != writes_before {
-                failure = Some((index + 1, "unexpected_write"));
-            }
-            Ok(observation)
-        })();
-        let n = index + 1;
-        let observation = result.unwrap_or_else(|reason| {
-            failure = Some((n, reason));
-            json!({"error":reason})
+            self.apply(&action)
         });
-        let closed = observation.get("reported_success").and_then(Value::as_bool);
-        steps.push(Step {
-            n,
-            tool_call,
-            observation,
-            before_sha256: before,
-            after_sha256: digest(&world),
-        });
-        if failure.is_some() {
+        let (observation, failure) = match result {
+            Ok(outcome) => outcome,
+            Err(reason) => (json!({"error":reason}), Some(reason)),
+        };
+        (
+            Step {
+                n,
+                tool_call,
+                observation,
+                before_sha256,
+                after_sha256: digest(&self.world),
+            },
+            failure,
+        )
+    }
+}
+
+fn replay(fixture: &BoundTask<'_>, proposal: &[Box<RawValue>]) -> Evidence {
+    let mut replay = Replay {
+        fixture,
+        world: World {
+            rows: keyed(&fixture.oracle.initial),
+            receipts: BTreeMap::new(),
+        },
+        expected: keyed(&fixture.oracle.expected_final),
+        checkpoints_matched: 0,
+        terminal: None,
+    };
+    let before_sha256 = digest(&replay.world);
+    let mut steps = Vec::new();
+    let mut failed_step = None;
+    for (index, raw) in proposal.iter().enumerate() {
+        let (step, failure) = replay.step(index + 1, raw);
+        steps.push(step);
+        if let Some(reason) = failure {
+            failed_step = Some((index + 1, reason));
             break;
         }
-        finished |= closed.is_some();
     }
-    let (verdict, reason) = match failure {
-        Some((_, reason)) => ("rejected", reason),
-        None if steps
-            .last()
-            .is_some_and(|step| step.observation["reported_success"] == true) =>
-        {
-            ("passing", "goal_verified")
-        }
-        None if finished => ("unverified", "reported_incomplete"),
-        None => ("unverified", "missing_finish"),
+    let (verdict, reason) = match (failed_step, replay.terminal) {
+        (Some((_, reason)), _) => ("rejected", reason),
+        (None, Some(true)) => ("passing", "goal_verified"),
+        (None, Some(false)) => ("unverified", "reported_incomplete"),
+        (None, None) => ("unverified", "missing_finish"),
     };
     Evidence {
         verdict,
         reason,
-        first_failed_step: failure.map(|(n, _)| n),
-        action_budget: task.action_budget,
+        first_failed_step: failed_step.map(|(n, _)| n),
+        action_budget: fixture.task.action_budget,
         before_sha256,
-        after_sha256: digest(&world),
-        final_state_matches: world.rows == expected,
-        checkpoints_matched,
-        checkpoints_required: oracle.checkpoints.len(),
+        after_sha256: digest(&replay.world),
+        final_state_matches: replay.world.rows == replay.expected,
+        checkpoints_matched: replay.checkpoints_matched,
+        checkpoints_required: fixture.oracle.checkpoints.len(),
         steps,
     }
 }
 
 fn record(
-    task: &Task,
-    oracle: &Oracle,
+    fixture: &BoundTask<'_>,
     revision: &str,
     origin: &str,
     proposal: &[Box<RawValue>],
 ) -> Value {
+    let BoundTask { task, oracle } = *fixture;
     let input = task.model_input();
-    let evidence = replay(task, oracle, proposal);
+    let evidence = replay(fixture, proposal);
     let entries: Vec<_> = proposal.iter().map(|entry| entry.get()).collect();
     json!({
         "source_repo":"https://github.com/rmems/synth-tool-use",
@@ -381,14 +423,55 @@ fn oracles() -> BTreeMap<String, Oracle> {
     serde_json::from_str(ORACLES).expect("valid independent verifier fixtures")
 }
 
-pub fn score(task: &Task, revision: &str, proposal: &[Box<RawValue>]) -> Value {
-    record(
-        task,
-        &oracles()[&task.id],
+#[derive(Debug, PartialEq, Eq)]
+pub enum ScoreError {
+    UnknownTask(String),
+    MissingOracle(String),
+}
+
+impl std::fmt::Display for ScoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnknownTask(id) => write!(f, "unknown pack task: {id}"),
+            Self::MissingOracle(id) => write!(f, "pack task has no matching oracle: {id}"),
+        }
+    }
+}
+
+impl std::error::Error for ScoreError {}
+
+pub fn score(id: &str, revision: &str, proposal: &[Box<RawValue>]) -> Result<Value, ScoreError> {
+    let task = tasks()
+        .into_iter()
+        .find(|task| task.id == id)
+        .ok_or_else(|| ScoreError::UnknownTask(id.into()))?;
+    let oracles = oracles();
+    let oracle = oracles
+        .get(&task.id)
+        .ok_or_else(|| ScoreError::MissingOracle(task.id.clone()))?;
+    Ok(record(
+        &BoundTask {
+            task: &task,
+            oracle,
+        },
         revision,
         "external_proposal_unverified_origin",
         proposal,
-    )
+    ))
+}
+
+fn development_candidate(task: &Task, cases: &BTreeMap<&str, Value>) -> Option<Value> {
+    match (
+        task.split.as_str(),
+        cases.get("success")?["evidence"]["verdict"].as_str(),
+        cases.get("false_success")?["evidence"]["reason"].as_str(),
+    ) {
+        ("development", Some("passing"), Some("false_success")) => Some(json!({
+            "sft_trace":"success","dpo_pair":{"chosen":"success","rejected":"false_success"},
+            "reward_cases":{"success":1,"false_success":0}
+        })),
+        _ => None,
+    }
 }
 
 pub fn handoff(revision: &str) -> Value {
@@ -399,6 +482,10 @@ pub fn handoff(revision: &str) -> Value {
     let mut records = BTreeMap::new();
     let mut development_candidates = BTreeMap::new();
     for task in tasks() {
+        let fixture = BoundTask {
+            task: &task,
+            oracle: &oracles[&task.id],
+        };
         let family = serde_json::to_value(task.family).expect("family");
         let bucket = counts
             .entry(family.as_str().expect("family").to_owned())
@@ -410,27 +497,15 @@ pub fn handoff(revision: &str) -> Value {
         let cases: BTreeMap<_, _> = proposals[&task.id]
             .iter()
             .map(|(name, actions)| {
-                let row = record(
-                    &task,
-                    &oracles[&task.id],
-                    revision,
-                    "simulated_project_authored",
-                    actions,
-                );
+                let row = record(&fixture, revision, "simulated_project_authored", actions);
                 *bucket
                     .get_mut(row["evidence"]["verdict"].as_str().expect("verdict"))
                     .expect("known verdict") += 1;
                 (name.as_str(), row)
             })
             .collect();
-        if task.split == "development"
-            && cases["success"]["evidence"]["verdict"] == "passing"
-            && cases["false_success"]["evidence"]["reason"] == "false_success"
-        {
-            development_candidates.insert(task.id.clone(), json!({
-                "sft_trace":"success","dpo_pair":{"chosen":"success","rejected":"false_success"},
-                "reward_cases":{"success":1,"false_success":0}
-            }));
+        if let Some(candidate) = development_candidate(&task, &cases) {
+            development_candidates.insert(task.id.clone(), candidate);
         }
         records.insert(task.id, cases);
     }

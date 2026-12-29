@@ -90,10 +90,8 @@ fn command_output(task: &Task, args: &[&str]) -> Result<Value, Box<dyn Error>> {
             .map(|task| (task.id.clone(), task.model_input()))
             .collect::<BTreeMap<_, _>>())),
         ["pack-score", id, revision] => {
-            let task = packs::tasks().into_iter().find(|task| task.id == *id)
-                .ok_or("unknown pack task")?;
             let actions: Vec<Box<RawValue>> = serde_json::from_reader(io::stdin().lock())?;
-            Ok(packs::score(&task, revision, &actions))
+            Ok(packs::score(id, revision, &actions)?)
         }
         ["pack-handoff", revision] => Ok(packs::handoff(revision)),
         _ => Err("usage: synth-tool-use task | score REVISION | handoff REVISION | pack-tasks | pack-score TASK REVISION | pack-handoff REVISION".into()),

@@ -25,14 +25,17 @@ fn offline_handoff_is_byte_repeatable_and_matches_independent_expectations() {
         assert_eq!(counts, &json!({"passing":2,"rejected":6,"unverified":2}));
     }
     assert_eq!(result["counts"].as_object().unwrap().len(), 2);
-    assert_eq!(
-        result["development_candidates"].as_object().unwrap().len(),
-        2
-    );
     assert_eq!(visible.as_object().unwrap().len(), 4);
+    assert_eq!(result["records"].as_object().unwrap().len(), 4);
     let mut seeds = BTreeSet::new();
     let mut lineages = BTreeSet::new();
-    for (id, cases) in result["records"].as_object().unwrap() {
+    for (id, expected_split) in [
+        ("catalog-101", "development"),
+        ("catalog-903", "held-out"),
+        ("document-207", "development"),
+        ("document-809", "held-out"),
+    ] {
+        let cases = &result["records"][id];
         let success = &cases["success"];
         assert!(seeds.insert(success["seed"].as_u64().unwrap()));
         assert!(lineages.insert(success["lineage"].as_str().unwrap()));
@@ -47,9 +50,6 @@ fn offline_handoff_is_byte_repeatable_and_matches_independent_expectations() {
                 .collect::<BTreeSet<_>>(),
             BTreeSet::from(["prompt", "action_budget", "schema"])
         );
-        if success["split"] == "held-out" {
-            assert!(result["development_candidates"][id].is_null());
-        }
         for (case, verdict, reason) in [
             ("success", "passing", "goal_verified"),
             ("incomplete", "unverified", "missing_finish"),
@@ -58,6 +58,7 @@ fn offline_handoff_is_byte_repeatable_and_matches_independent_expectations() {
             ("unsupported_action", "rejected", "tool_unavailable"),
         ] {
             let record = &cases[case];
+            assert_eq!(record["split"], expected_split, "{id}/{case}");
             assert_eq!(record["evidence"]["verdict"], verdict, "{id}/{case}");
             assert_eq!(record["evidence"]["reason"], reason, "{id}/{case}");
             assert_eq!(record["evidence_sha256"], digest(&record["evidence"]));
@@ -80,15 +81,58 @@ fn offline_handoff_is_byte_repeatable_and_matches_independent_expectations() {
         assert_eq!(retry["before_sha256"], retry["after_sha256"]);
         assert_eq!(cases["false_success"]["evidence"]["first_failed_step"], 2);
     }
+    assert_eq!(
+        result["development_candidates"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from(["catalog-101", "document-207"])
+    );
 }
 
 fn score(id: &str, proposal: &str) -> Value {
-    let task = packs::tasks()
-        .into_iter()
-        .find(|task| task.id == id)
-        .unwrap();
     let actions: Vec<Box<RawValue>> = serde_json::from_str(proposal).unwrap();
-    packs::score(&task, REVISION, &actions)
+    packs::score(id, REVISION, &actions).unwrap()
+}
+
+#[test]
+fn scoring_binds_actions_and_metadata_to_the_canonical_task_id() {
+    let handoff = packs::handoff(REVISION);
+    let entries: Vec<String> = serde_json::from_value(
+        handoff["records"]["catalog-903"]["success"]["proposal_entries"].clone(),
+    )
+    .unwrap();
+    let actions: Vec<Box<RawValue>> = entries
+        .into_iter()
+        .map(|entry| RawValue::from_string(entry).unwrap())
+        .collect();
+
+    let held_out = packs::score("catalog-903", REVISION, &actions).unwrap();
+    assert_eq!(held_out["task_id"], "catalog-903");
+    assert_eq!(held_out["seed"], 903);
+    assert_eq!(held_out["split"], "held-out");
+    assert_eq!(
+        held_out["input"],
+        handoff["records"]["catalog-903"]["success"]["input"]
+    );
+    assert_eq!(held_out["evidence"]["verdict"], "passing");
+
+    let mismatched = packs::score("catalog-101", REVISION, &actions).unwrap();
+    assert_eq!(mismatched["task_id"], "catalog-101");
+    assert_eq!(mismatched["seed"], 101);
+    assert_eq!(mismatched["split"], "development");
+    assert_eq!(mismatched["evidence"]["verdict"], "rejected");
+    assert_eq!(mismatched["evidence"]["reason"], "unknown_label");
+    assert_eq!(mismatched["evidence"]["first_failed_step"], 1);
+}
+
+#[test]
+fn unknown_task_returns_a_clear_error() {
+    let error = packs::score("unknown", REVISION, &[]).unwrap_err();
+    assert_eq!(error, packs::ScoreError::UnknownTask("unknown".into()));
+    assert_eq!(error.to_string(), "unknown pack task: unknown");
 }
 
 #[test]
