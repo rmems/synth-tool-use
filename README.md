@@ -2,7 +2,9 @@
 
 A small offline Rust library simulates inventory discovery in pages, a schema revision introducing an optional category, and restart from an in-memory snapshot. The fixture is project-authored synthetic data. With seed 42, the test finds erasers on the second page and sets their category to stationery. It checks that pencils and notebooks remain identical to their original records after revision and restart. The test runs the full scenario twice and compares the results with each other and with an independently specified final inventory.
 
-Run `cargo test`, `cargo fmt --check`, and `cargo clippy --all-targets -- -D warnings`.
+Run `cargo test`, `cargo fmt --check`, and `cargo clippy --all-targets -- -D warnings`. Also run
+`cargo test --features serde_json/preserve_order` to exercise digest sorting
+with insertion-ordered JSON objects.
 
 This pilot has no server, network access, persistent storage, external service, real recovery, dataset generation, or training eligibility. Restart models ownership transfer of an in-memory snapshot, not process persistence. The fixture is illustrative and does not establish production tool behavior.
 
@@ -23,7 +25,8 @@ Each action is a JSON object with `name`, `args`, and an optional
 Replay uses only the tool name and arguments. Invalid calls, writes to
 neighbors, false success claims, and budget overflow stop replay at the first
 failure. A malformed entry in a readable action array is rejected when replay
-reaches it. A trace that ends without `finish` is unverified if every attempted
+reaches it. CLI scores include the original JSON entries alongside the parsed
+proposal so duplicate fields remain visible in the record. A trace that ends without `finish` is unverified if every attempted
 action was valid. Every proposed call, including `finish`, costs one action.
 
 The goal predicate checks discovery of page two, restart, exact equality of

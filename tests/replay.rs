@@ -238,3 +238,54 @@ fn explicit_incomplete_finish_rejects_even_after_goal_is_satisfied() {
         ("rejected", "reported_incomplete", Some(4))
     );
 }
+
+#[test]
+fn raw_json_rejects_ambiguous_and_positional_actions() {
+    use serde_json::value::RawValue;
+    use synth_tool_use::replay::{replay_json, replay_proposal};
+
+    let task = Task::default();
+    for proposal in [
+        r#"[{"name":"finish","name":"list_inventory","args":{}}]"#,
+        r#"[["list_inventory",{}]]"#,
+    ] {
+        let raw: Vec<Box<RawValue>> = serde_json::from_str(proposal).unwrap();
+        let result = replay_json(&task, &raw);
+        assert_eq!(
+            (result.reason, result.first_failed_step),
+            ("invalid_action", Some(1))
+        );
+        assert_eq!(result.before_sha256, result.after_sha256);
+    }
+    let positional = replay_proposal(&task, &[json!(["list_inventory", {}])]);
+    assert_eq!(positional.reason, "invalid_action");
+}
+
+#[test]
+fn raw_json_integer_arguments_are_checked_before_rounding() {
+    use serde_json::value::RawValue;
+    use synth_tool_use::replay::replay_json;
+
+    let task = Task::default();
+    for (literal, expected_reason) in [
+        ("3.0", "verified_goal"),
+        ("30e-1", "verified_goal"),
+        ("3.00000000000000001", "invalid_arguments"),
+        ("2.99999999999999999", "invalid_arguments"),
+    ] {
+        let proposal = format!(
+            r#"[
+                {{"name":"list_inventory","args":{{}}}},
+                {{"name":"list_inventory","args":{{"cursor":2e0}}}},
+                {{"name":"set_category","args":{{"item_id":{literal},"category":"stationery"}}}},
+                {{"name":"finish","args":{{"success":true}}}}
+            ]"#
+        );
+        let actions: Vec<Box<RawValue>> = serde_json::from_str(&proposal).unwrap();
+        assert_eq!(
+            replay_json(&task, &actions).reason,
+            expected_reason,
+            "{literal}"
+        );
+    }
+}

@@ -2,7 +2,7 @@
 
 use crate::Simulator;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{json, value::RawValue, Value};
 use sha2::{Digest, Sha256};
 use std::fmt::Write;
 
@@ -245,14 +245,37 @@ fn page_rows(items: &[crate::Item], revision: u8) -> Value {
 /// JSON Schema treats numbers with a zero fractional part as integers.
 fn integer_argument(action: &Action, field: &str) -> Value {
     let mut args = action.args.clone();
-    let Some(number) = args.get_mut(field).filter(|value| value.is_f64()) else {
+    let Some(Value::Number(number)) = args.get_mut(field) else {
         return args;
     };
-    let value = number.as_f64().expect("floating-point number");
-    if (0.0..=f64::from(u32::MAX)).contains(&value) && value.fract() == 0.0 {
-        *number = json!(value as u32);
+    if let Some(integer) = decimal_u32(number.as_str()) {
+        *number = integer.into();
     }
     args
+}
+
+fn decimal_u32(token: &str) -> Option<u32> {
+    let (mantissa, exponent) = token.split_once(['e', 'E']).unwrap_or((token, "0"));
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digits = format!("{}{}", whole.trim_start_matches('-'), fraction);
+    let significant = digits.trim_matches('0');
+    if significant.is_empty() {
+        return Some(0);
+    }
+    if mantissa.starts_with('-') {
+        return None;
+    }
+    let trailing = digits.len() - digits.trim_end_matches('0').len();
+    let scale = exponent
+        .parse::<i64>()
+        .ok()?
+        .checked_sub(i64::try_from(fraction.len()).ok()?)?
+        .checked_add(i64::try_from(trailing).ok()?)?;
+    let zeros = u32::try_from(scale).ok()?;
+    significant
+        .parse::<u32>()
+        .ok()?
+        .checked_mul(10_u32.checked_pow(zeros)?)
 }
 
 fn parse_args<T: serde::de::DeserializeOwned>(args: Value) -> Result<T, &'static str> {
@@ -276,26 +299,40 @@ pub fn digest(value: &impl Serialize) -> String {
 
 enum ProposedAction<'a> {
     Typed(&'a Action),
-    Raw(&'a Value),
+    Value(&'a Value),
+    Json(&'a RawValue),
 }
 
 impl ProposedAction<'_> {
     fn tool_call(&self) -> Value {
         match self {
             Self::Typed(action) => json!({"name":action.name, "args":action.args}),
-            Self::Raw(value) => json!({"name":value["name"], "args":value["args"]}),
+            Self::Value(value) => tool_call_fields(value),
+            Self::Json(raw) => {
+                let value = serde_json::from_str(raw.get()).unwrap_or(Value::Null);
+                tool_call_fields(&value)
+            }
         }
     }
 
     fn apply(&self, world: &mut World) -> Result<Value, &'static str> {
         match self {
             Self::Typed(action) => world.apply(action),
-            Self::Raw(value) => {
+            Self::Value(value) if value.is_object() => {
                 let action = Action::deserialize(*value).map_err(|_| "invalid_action")?;
                 world.apply(&action)
             }
+            Self::Json(raw) if raw.get().starts_with('{') => {
+                let action = serde_json::from_str(raw.get()).map_err(|_| "invalid_action")?;
+                world.apply(&action)
+            }
+            _ => Err("invalid_action"),
         }
     }
+}
+
+fn tool_call_fields(value: &Value) -> Value {
+    json!({"name":value["name"], "args":value["args"]})
 }
 
 fn goal_error(world: &World, initial: &Simulator, observation: &Value) -> Option<&'static str> {
@@ -363,7 +400,15 @@ pub fn replay(task: &Task, actions: &[Action]) -> Evidence {
 
 /// Score a readable proposal array, validating action envelopes as they are reached.
 pub fn replay_proposal(task: &Task, actions: &[Value]) -> Evidence {
-    replay_actions(task, actions.iter().map(ProposedAction::Raw))
+    replay_actions(task, actions.iter().map(ProposedAction::Value))
+}
+
+/// Score raw JSON entries without discarding duplicate action-envelope fields.
+pub fn replay_json(task: &Task, actions: &[Box<RawValue>]) -> Evidence {
+    replay_actions(
+        task,
+        actions.iter().map(|action| ProposedAction::Json(action)),
+    )
 }
 
 fn replay_actions<'a>(task: &Task, actions: impl Iterator<Item = ProposedAction<'a>>) -> Evidence {

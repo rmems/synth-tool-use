@@ -1,14 +1,28 @@
-use serde_json::{json, Value};
+use serde_json::{json, value::RawValue, Value};
 use std::{
     collections::BTreeMap,
     error::Error,
     io::{self, Write},
 };
-use synth_tool_use::replay::{digest, model_input, replay_proposal, Task};
+use synth_tool_use::replay::{digest, model_input, replay_json, replay_proposal, Evidence, Task};
 
-fn record(task: &Task, source_revision: &str, actions: &[Value], origin: &str) -> Value {
+struct Proposal<'a, T> {
+    actions: &'a [T],
+    origin: &'static str,
+    evidence: Evidence,
+}
+
+fn record(
+    task: &Task,
+    source_revision: &str,
+    proposal: Proposal<'_, impl serde::Serialize>,
+) -> Value {
     let input = model_input(task);
-    let evidence = replay_proposal(task, actions);
+    let Proposal {
+        actions,
+        origin,
+        evidence,
+    } = proposal;
     json!({
         "format": "inventory-replay-v1",
         "source_repo": "https://github.com/rmems/synth-tool-use",
@@ -26,13 +40,19 @@ fn record(task: &Task, source_revision: &str, actions: &[Value], origin: &str) -
 }
 
 fn score(task: &Task, revision: &str) -> Result<Value, serde_json::Error> {
-    let actions: Vec<Value> = serde_json::from_reader(io::stdin().lock())?;
-    Ok(record(
-        task,
-        revision,
-        &actions,
-        "external_proposal_unverified_origin",
-    ))
+    let actions: Vec<Box<RawValue>> = serde_json::from_reader(io::stdin().lock())?;
+    let proposal = Proposal {
+        actions: &actions,
+        origin: "external_proposal_unverified_origin",
+        evidence: replay_json(task, &actions),
+    };
+    let mut result = record(task, revision, proposal);
+    // Keep the submitted entries available even when an envelope is ambiguous.
+    result["raw_proposal_entries"] = json!(actions
+        .iter()
+        .map(|action| action.get())
+        .collect::<Vec<_>>());
+    Ok(result)
 }
 
 fn handoff(task: &Task, revision: &str) -> Result<Value, serde_json::Error> {
@@ -41,7 +61,15 @@ fn handoff(task: &Task, revision: &str) -> Result<Value, serde_json::Error> {
     let mut counts = BTreeMap::from([("passing", 0), ("rejected", 0), ("unverified", 0)]);
     let mut cases = BTreeMap::new();
     for (name, proposal) in proposals {
-        let record = record(task, revision, &proposal, "simulated_project_authored");
+        let record = record(
+            task,
+            revision,
+            Proposal {
+                actions: &proposal,
+                origin: "simulated_project_authored",
+                evidence: replay_proposal(task, &proposal),
+            },
+        );
         let verdict = record["evidence"]["verdict"].as_str().expect("verdict");
         *counts.get_mut(verdict).expect("known verdict") += 1;
         cases.insert(name, record);
