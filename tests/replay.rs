@@ -357,3 +357,25 @@ fn guarded_steps_skip_call_decoding_and_keep_rejection_precedence() {
         assert_eq!(result.steps[4].before_sha256, result.steps[4].after_sha256);
     }
 }
+
+#[test]
+fn reached_raw_arguments_beyond_projection_limit_keep_the_receipt() {
+    use serde_json::value::RawValue;
+    use synth_tool_use::replay::replay_json;
+
+    let args = format!("{}null{}", "[".repeat(150), "]".repeat(150));
+    assert!(serde_json::from_str::<Value>(&args).is_err());
+    let proposal = format!(r#"[{{"name":"fictional","args":{args}}}]"#);
+    let raw: Vec<Box<RawValue>> = serde_json::from_str(&proposal).unwrap();
+
+    let result = replay_json(&Task::default(), &raw);
+    assert_eq!(
+        (result.verdict, result.reason, result.first_failed_step),
+        ("rejected", "invalid_arguments", Some(1))
+    );
+    assert_eq!(
+        result.steps[0].tool_call,
+        json!({"name":"fictional","args_raw":args})
+    );
+    assert_eq!(result.before_sha256, result.after_sha256);
+}

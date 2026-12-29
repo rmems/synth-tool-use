@@ -351,8 +351,22 @@ struct RawAction<'a> {
 
 type DecodedAction<'a> = (Cow<'a, Action>, Option<&'a RawValue>);
 
+struct DecodeFailure {
+    reason: &'static str,
+    tool_call: Value,
+}
+
+impl From<&'static str> for DecodeFailure {
+    fn from(reason: &'static str) -> Self {
+        Self {
+            reason,
+            tool_call: Value::Null,
+        }
+    }
+}
+
 impl<'a> ProposedAction<'a> {
-    fn decode(self) -> Result<DecodedAction<'a>, &'static str> {
+    fn decode(self) -> Result<DecodedAction<'a>, DecodeFailure> {
         match self {
             Self::Typed(action) => Ok((Cow::Borrowed(action), None)),
             Self::Value(value) if value.is_object() => {
@@ -360,14 +374,17 @@ impl<'a> ProposedAction<'a> {
                 Ok((Cow::Owned(action), None))
             }
             Self::Json(raw) if raw.get().starts_with('{') => decode_raw_action(raw),
-            _ => Err("invalid_action"),
+            _ => Err("invalid_action".into()),
         }
     }
 }
 
-fn decode_raw_action(raw: &RawValue) -> Result<DecodedAction<'_>, &'static str> {
+fn decode_raw_action(raw: &RawValue) -> Result<DecodedAction<'_>, DecodeFailure> {
     let envelope: RawAction<'_> = serde_json::from_str(raw.get()).map_err(|_| "invalid_action")?;
-    let args = serde_json::from_str(envelope.args.get()).map_err(|_| "invalid_arguments")?;
+    let args = serde_json::from_str(envelope.args.get()).map_err(|_| DecodeFailure {
+        reason: "invalid_arguments",
+        tool_call: raw_call(&envelope.name, envelope.args),
+    })?;
     let action = Action {
         name: envelope.name,
         args,
@@ -378,11 +395,13 @@ fn decode_raw_action(raw: &RawValue) -> Result<DecodedAction<'_>, &'static str> 
 
 fn recorded_call((action, raw_args): DecodedAction<'_>, error: Option<&'static str>) -> Value {
     match (error, raw_args) {
-        (Some("invalid_arguments"), Some(raw)) => {
-            json!({"name": action.name, "args_raw": raw.get()})
-        }
+        (Some("invalid_arguments"), Some(raw)) => raw_call(&action.name, raw),
         _ => json!({"name": action.name, "args": action.args}),
     }
+}
+
+fn raw_call(name: &str, args: &RawValue) -> Value {
+    json!({"name": name, "args_raw": args.get()})
 }
 
 fn goal_error(world: &World, initial: &Simulator, observation: &Value) -> Option<&'static str> {
@@ -433,14 +452,20 @@ impl Replay {
         n: usize,
     ) -> (Step, Option<&'static str>) {
         let before_sha256 = digest(&self.world);
-        let decoded = self.check_step(n).and_then(|()| action.decode());
+        let decoded = self
+            .check_step(n)
+            .map_err(DecodeFailure::from)
+            .and_then(|()| action.decode());
         let (observation, error) = match &decoded {
             Ok(action) => self.execute_step(action),
-            Err(reason) => (Value::Null, Some(*reason)),
+            Err(failure) => (Value::Null, Some(failure.reason)),
         };
         let step = Step {
             n,
-            tool_call: decoded.map_or(Value::Null, |action| recorded_call(action, error)),
+            tool_call: decoded.map_or_else(
+                |failure| failure.tool_call,
+                |action| recorded_call(action, error),
+            ),
             observation: json!({
                 "result":observation,
                 "error":error,
