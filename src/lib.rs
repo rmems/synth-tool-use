@@ -1,6 +1,8 @@
 //! An offline, in-memory inventory simulator.
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+pub mod replay;
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Item {
     pub id: u32,
     pub name: &'static str,
@@ -8,7 +10,7 @@ pub struct Item {
     pub category: Option<&'static str>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Simulator {
     pub revision: u8,
     pub items: Vec<Item>,

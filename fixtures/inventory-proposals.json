@@ -1,0 +1,23 @@
+{
+  "success": [
+    {"name":"list_inventory","args":{}},
+    {"name":"list_inventory","args":{"cursor":2}},
+    {"name":"set_category","args":{"item_id":3,"category":"stationery"}},
+    {"name":"finish","args":{"success":true}}
+  ],
+  "premature_update": [
+    {"name":"set_category","args":{"item_id":3,"category":"stationery"}}
+  ],
+  "changed_neighbor": [
+    {"name":"list_inventory","args":{}},
+    {"name":"list_inventory","args":{"cursor":2}},
+    {"name":"set_category","args":{"item_id":3,"category":"stationery"}},
+    {"name":"set_category","args":{"item_id":1,"category":"stationery"}},
+    {"name":"finish","args":{"success":true}}
+  ],
+  "unsupported_success": [
+    {"name":"list_inventory","args":{}},
+    {"name":"list_inventory","args":{"cursor":2}},
+    {"name":"finish","args":{"success":true},"claimed_observation":{"id":3,"category":"stationery"}}
+  ]
+}

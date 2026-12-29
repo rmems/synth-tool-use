@@ -2,3 +2,8 @@
 name = "synth-tool-use"
 version = "0.1.0"
 edition = "2021"
+
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["arbitrary_precision", "raw_value"] }
+sha2 = "0.11.3"
