@@ -113,7 +113,7 @@ struct World {
     finished: bool,
 }
 
-fn tool(name: &str, properties: Value, required: &[&str]) -> Value {
+pub(crate) fn tool(name: &str, properties: Value, required: &[&str]) -> Value {
     json!({
         "name": name,
         "input_schema": {
@@ -341,10 +341,10 @@ enum ProposedAction<'a> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawAction<'a> {
-    name: String,
+pub(crate) struct RawAction<'a> {
+    pub(crate) name: String,
     #[serde(borrow)]
-    args: &'a RawValue,
+    pub(crate) args: &'a RawValue,
     #[serde(default, rename = "claimed_observation")]
     _claimed_observation: Option<&'a RawValue>,
 }

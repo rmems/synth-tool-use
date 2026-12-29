@@ -4,6 +4,7 @@ use std::{
     error::Error,
     io::{self, Write},
 };
+use synth_tool_use::packs;
 use synth_tool_use::replay::{digest, model_input, replay_json, replay_proposal, Evidence, Task};
 
 struct Proposal<'a> {
@@ -85,7 +86,17 @@ fn command_output(task: &Task, args: &[&str]) -> Result<Value, Box<dyn Error>> {
         ["task"] => Ok(model_input(task)),
         ["score", revision] => Ok(score(task, revision)?),
         ["handoff", revision] => Ok(handoff(task, revision)?),
-        _ => Err("usage: synth-tool-use task | score REVISION | handoff REVISION".into()),
+        ["pack-tasks"] => Ok(json!(packs::tasks().into_iter()
+            .map(|task| (task.id.clone(), task.model_input()))
+            .collect::<BTreeMap<_, _>>())),
+        ["pack-score", id, revision] => {
+            let task = packs::tasks().into_iter().find(|task| task.id == *id)
+                .ok_or("unknown pack task")?;
+            let actions: Vec<Box<RawValue>> = serde_json::from_reader(io::stdin().lock())?;
+            Ok(packs::score(&task, revision, &actions))
+        }
+        ["pack-handoff", revision] => Ok(packs::handoff(revision)),
+        _ => Err("usage: synth-tool-use task | score REVISION | handoff REVISION | pack-tasks | pack-score TASK REVISION | pack-handoff REVISION".into()),
     }
 }
 

@@ -1,5 +1,6 @@
 //! An offline, in-memory inventory simulator.
 
+pub mod packs;
 pub mod replay;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]

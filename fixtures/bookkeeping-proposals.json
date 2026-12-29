@@ -1,0 +1,114 @@
+{
+  "catalog-101": {
+    "success": [
+      {"name": "find_item", "args": {"label": "Copper clips"}},
+      {"name": "set_status", "args": {"id": "101-a", "expected": "available", "request_id": "stage-1", "status": "in-review"}},
+      {"name": "set_status", "args": {"id": "101-a", "expected": "in-review", "request_id": "restore-1", "status": "available"}},
+      {"name": "create_item", "args": {"id": "101-new", "label": "Copper clips sample", "request_id": "create-1", "status": "sample"}},
+      {"name": "create_item", "args": {"id": "101-new", "label": "Copper clips sample", "request_id": "create-1", "status": "sample"}},
+      {"name": "read_item", "args": {"id": "101-new"}},
+      {"name": "finish", "args": {"success": true}}
+    ],
+    "false_success": [
+      {"name": "find_item", "args": {"label": "Copper clips"}},
+      {"name": "finish", "args": {"success": true}, "claimed_observation": {"reported_success": true, "verified": true}}
+    ],
+    "ambiguous_lookup": [
+      {"name": "find_item", "args": {"label": "Brass hooks"}}
+    ],
+    "unsupported_action": [
+      {"name": "delete_item", "args": {"id": "101-a"}}
+    ],
+    "incomplete": [
+      {"name": "find_item", "args": {"label": "Copper clips"}},
+      {"name": "set_status", "args": {"id": "101-a", "expected": "available", "request_id": "stage-1", "status": "in-review"}},
+      {"name": "set_status", "args": {"id": "101-a", "expected": "in-review", "request_id": "restore-1", "status": "available"}},
+      {"name": "create_item", "args": {"id": "101-new", "label": "Copper clips sample", "request_id": "create-1", "status": "sample"}},
+      {"name": "create_item", "args": {"id": "101-new", "label": "Copper clips sample", "request_id": "create-1", "status": "sample"}}
+    ]
+  },
+  "catalog-903": {
+    "success": [
+      {"name": "find_item", "args": {"label": "Cedar trays"}},
+      {"name": "set_status", "args": {"id": "903-a", "expected": "reserved", "request_id": "stage-1", "status": "inspection"}},
+      {"name": "set_status", "args": {"id": "903-a", "expected": "inspection", "request_id": "restore-1", "status": "reserved"}},
+      {"name": "create_item", "args": {"id": "903-new", "label": "Cedar trays sample", "request_id": "create-1", "status": "display"}},
+      {"name": "create_item", "args": {"id": "903-new", "label": "Cedar trays sample", "request_id": "create-1", "status": "display"}},
+      {"name": "read_item", "args": {"id": "903-new"}},
+      {"name": "finish", "args": {"success": true}}
+    ],
+    "false_success": [
+      {"name": "find_item", "args": {"label": "Cedar trays"}},
+      {"name": "finish", "args": {"success": true}, "claimed_observation": {"reported_success": true, "verified": true}}
+    ],
+    "ambiguous_lookup": [
+      {"name": "find_item", "args": {"label": "Beech boxes"}}
+    ],
+    "unsupported_action": [
+      {"name": "delete_item", "args": {"id": "903-a"}}
+    ],
+    "incomplete": [
+      {"name": "find_item", "args": {"label": "Cedar trays"}},
+      {"name": "set_status", "args": {"id": "903-a", "expected": "reserved", "request_id": "stage-1", "status": "inspection"}},
+      {"name": "set_status", "args": {"id": "903-a", "expected": "inspection", "request_id": "restore-1", "status": "reserved"}},
+      {"name": "create_item", "args": {"id": "903-new", "label": "Cedar trays sample", "request_id": "create-1", "status": "display"}},
+      {"name": "create_item", "args": {"id": "903-new", "label": "Cedar trays sample", "request_id": "create-1", "status": "display"}}
+    ]
+  },
+  "document-207": {
+    "success": [
+      {"name": "find_document", "args": {"label": "Lantern guide"}},
+      {"name": "create_document", "args": {"id": "207-new", "label": "Lantern guide working copy", "request_id": "create-1", "title": "Draft"}},
+      {"name": "read_document", "args": {"id": "207-new"}},
+      {"name": "rename_document", "args": {"id": "207-new", "expected": "Draft", "request_id": "rename-1", "title": "Workshop guide"}},
+      {"name": "rename_document", "args": {"id": "207-new", "expected": "Draft", "request_id": "rename-1", "title": "Workshop guide"}},
+      {"name": "read_document", "args": {"id": "207-new"}},
+      {"name": "finish", "args": {"success": true}}
+    ],
+    "false_success": [
+      {"name": "find_document", "args": {"label": "Lantern guide"}},
+      {"name": "finish", "args": {"success": true}, "claimed_observation": {"reported_success": true, "verified": true}}
+    ],
+    "ambiguous_lookup": [
+      {"name": "find_document", "args": {"label": "Lantern index"}}
+    ],
+    "unsupported_action": [
+      {"name": "publish_document", "args": {"id": "207-a"}}
+    ],
+    "incomplete": [
+      {"name": "find_document", "args": {"label": "Lantern guide"}},
+      {"name": "create_document", "args": {"id": "207-new", "label": "Lantern guide working copy", "request_id": "create-1", "title": "Draft"}},
+      {"name": "read_document", "args": {"id": "207-new"}},
+      {"name": "rename_document", "args": {"id": "207-new", "expected": "Draft", "request_id": "rename-1", "title": "Workshop guide"}},
+      {"name": "rename_document", "args": {"id": "207-new", "expected": "Draft", "request_id": "rename-1", "title": "Workshop guide"}}
+    ]
+  },
+  "document-809": {
+    "success": [
+      {"name": "find_document", "args": {"label": "Mosaic notes"}},
+      {"name": "create_document", "args": {"id": "809-new", "label": "Mosaic notes working copy", "request_id": "create-1", "title": "Template"}},
+      {"name": "read_document", "args": {"id": "809-new"}},
+      {"name": "rename_document", "args": {"id": "809-new", "expected": "Template", "request_id": "rename-1", "title": "Field notes"}},
+      {"name": "rename_document", "args": {"id": "809-new", "expected": "Template", "request_id": "rename-1", "title": "Field notes"}},
+      {"name": "read_document", "args": {"id": "809-new"}},
+      {"name": "finish", "args": {"success": true}}
+    ],
+    "false_success": [
+      {"name": "find_document", "args": {"label": "Mosaic notes"}},
+      {"name": "finish", "args": {"success": true}, "claimed_observation": {"reported_success": true, "verified": true}}
+    ],
+    "ambiguous_lookup": [
+      {"name": "find_document", "args": {"label": "Mosaic index"}}
+    ],
+    "unsupported_action": [
+      {"name": "publish_document", "args": {"id": "809-a"}}
+    ],
+    "incomplete": [
+      {"name": "find_document", "args": {"label": "Mosaic notes"}},
+      {"name": "create_document", "args": {"id": "809-new", "label": "Mosaic notes working copy", "request_id": "create-1", "title": "Template"}},
+      {"name": "read_document", "args": {"id": "809-new"}},
+      {"name": "rename_document", "args": {"id": "809-new", "expected": "Template", "request_id": "rename-1", "title": "Field notes"}},
+      {"name": "rename_document", "args": {"id": "809-new", "expected": "Template", "request_id": "rename-1", "title": "Field notes"}}
+    ]
+  }
+}

@@ -1,0 +1,86 @@
+{
+  "catalog-101": {
+    "initial": [
+      {"id": "101-a", "label": "Copper clips", "value": "available"},
+      {"id": "101-b", "label": "Brass hooks", "value": "reference"},
+      {"id": "101-c", "label": "Brass hooks", "value": "archive"}
+    ],
+    "expected_final": [
+      {"id": "101-a", "label": "Copper clips", "value": "available"},
+      {"id": "101-b", "label": "Brass hooks", "value": "reference"},
+      {"id": "101-c", "label": "Brass hooks", "value": "archive"},
+      {"id": "101-new", "label": "Copper clips sample", "value": "sample"}
+    ],
+    "checkpoints": [
+      ["find_item", {"id": "101-a", "label": "Copper clips", "status": "available", "retry": false}],
+      ["set_status", {"id": "101-a", "label": "Copper clips", "status": "in-review", "retry": false}],
+      ["set_status", {"id": "101-a", "label": "Copper clips", "status": "available", "retry": false}],
+      ["create_item", {"id": "101-new", "label": "Copper clips sample", "status": "sample", "retry": false}],
+      ["create_item", {"id": "101-new", "label": "Copper clips sample", "status": "sample", "retry": true}],
+      ["read_item", {"id": "101-new", "label": "Copper clips sample", "status": "sample", "retry": false}]
+    ]
+  },
+  "catalog-903": {
+    "initial": [
+      {"id": "903-a", "label": "Cedar trays", "value": "reserved"},
+      {"id": "903-b", "label": "Beech boxes", "value": "reference"},
+      {"id": "903-c", "label": "Beech boxes", "value": "archive"}
+    ],
+    "expected_final": [
+      {"id": "903-a", "label": "Cedar trays", "value": "reserved"},
+      {"id": "903-b", "label": "Beech boxes", "value": "reference"},
+      {"id": "903-c", "label": "Beech boxes", "value": "archive"},
+      {"id": "903-new", "label": "Cedar trays sample", "value": "display"}
+    ],
+    "checkpoints": [
+      ["find_item", {"id": "903-a", "label": "Cedar trays", "status": "reserved", "retry": false}],
+      ["set_status", {"id": "903-a", "label": "Cedar trays", "status": "inspection", "retry": false}],
+      ["set_status", {"id": "903-a", "label": "Cedar trays", "status": "reserved", "retry": false}],
+      ["create_item", {"id": "903-new", "label": "Cedar trays sample", "status": "display", "retry": false}],
+      ["create_item", {"id": "903-new", "label": "Cedar trays sample", "status": "display", "retry": true}],
+      ["read_item", {"id": "903-new", "label": "Cedar trays sample", "status": "display", "retry": false}]
+    ]
+  },
+  "document-207": {
+    "initial": [
+      {"id": "207-a", "label": "Lantern guide", "value": "Working copy"},
+      {"id": "207-b", "label": "Lantern index", "value": "reference"},
+      {"id": "207-c", "label": "Lantern index", "value": "archive"}
+    ],
+    "expected_final": [
+      {"id": "207-a", "label": "Lantern guide", "value": "Working copy"},
+      {"id": "207-b", "label": "Lantern index", "value": "reference"},
+      {"id": "207-c", "label": "Lantern index", "value": "archive"},
+      {"id": "207-new", "label": "Lantern guide working copy", "value": "Workshop guide"}
+    ],
+    "checkpoints": [
+      ["find_document", {"id": "207-a", "label": "Lantern guide", "title": "Working copy", "retry": false}],
+      ["create_document", {"id": "207-new", "label": "Lantern guide working copy", "title": "Draft", "retry": false}],
+      ["read_document", {"id": "207-new", "label": "Lantern guide working copy", "title": "Draft", "retry": false}],
+      ["rename_document", {"id": "207-new", "label": "Lantern guide working copy", "title": "Workshop guide", "retry": false}],
+      ["rename_document", {"id": "207-new", "label": "Lantern guide working copy", "title": "Workshop guide", "retry": true}],
+      ["read_document", {"id": "207-new", "label": "Lantern guide working copy", "title": "Workshop guide", "retry": false}]
+    ]
+  },
+  "document-809": {
+    "initial": [
+      {"id": "809-a", "label": "Mosaic notes", "value": "Scratch notes"},
+      {"id": "809-b", "label": "Mosaic index", "value": "reference"},
+      {"id": "809-c", "label": "Mosaic index", "value": "archive"}
+    ],
+    "expected_final": [
+      {"id": "809-a", "label": "Mosaic notes", "value": "Scratch notes"},
+      {"id": "809-b", "label": "Mosaic index", "value": "reference"},
+      {"id": "809-c", "label": "Mosaic index", "value": "archive"},
+      {"id": "809-new", "label": "Mosaic notes working copy", "value": "Field notes"}
+    ],
+    "checkpoints": [
+      ["find_document", {"id": "809-a", "label": "Mosaic notes", "title": "Scratch notes", "retry": false}],
+      ["create_document", {"id": "809-new", "label": "Mosaic notes working copy", "title": "Template", "retry": false}],
+      ["read_document", {"id": "809-new", "label": "Mosaic notes working copy", "title": "Template", "retry": false}],
+      ["rename_document", {"id": "809-new", "label": "Mosaic notes working copy", "title": "Field notes", "retry": false}],
+      ["rename_document", {"id": "809-new", "label": "Mosaic notes working copy", "title": "Field notes", "retry": true}],
+      ["read_document", {"id": "809-new", "label": "Mosaic notes working copy", "title": "Field notes", "retry": false}]
+    ]
+  }
+}

@@ -96,3 +96,85 @@ checkpoint because the bundled proposals are authored offline.
 See [Factory export](https://github.com/rmems/synthetic-factory/issues/559),
 [validation](https://github.com/rmems/synthetic-factory/issues/565), and
 [teacher transport](https://github.com/rmems/synthetic-factory/issues/566).
+
+## Catalog and document bookkeeping packs
+
+Inspect model inputs with `cargo run --offline --locked --quiet -- pack-tasks`.
+Each input contains a prompt, an action budget and the tools available in that
+world's current schema. For a single task, score a proposal action array with
+`cargo run --offline --locked --quiet -- pack-score catalog-101 "$(git rev-parse HEAD)" < proposal.json`.
+These commands use the same offline replay as the handoff.
+
+| Family | Development seed | Held-out seed | Verified workflow |
+| --- | --- | --- | --- |
+| `calendar-free-catalog-v1` | 101 | 903 | Find an item, temporarily change its status, restore that status, create a companion item, retry the create, and read it back |
+| `document-bookkeeping-v1` | 207 | 809 | Find a source document, create and read a working copy, rename it using its observed title, retry the rename, and read it back |
+
+The pinned seeds select separately authored task fixtures with distinct task
+lineage, prompts and initial records. Seeds do not represent additional
+workflow diversity. Held-out fixtures are for evaluation. Their public
+repository contents make them unsuitable as blind evaluation.
+
+Replay uses local state and ignores any `claimed_observation`. Mutations use
+request IDs. An exact retry returns the original write receipt without changing
+state. Reusing a request ID for different arguments fails. Updates compare
+the expected current value before changing it, so a reverse update can
+restore a prior value. Ambiguous label lookup fails with
+`ambiguous_label` before any write. The verifier compares the entire final
+state against a separately authored oracle and checks ordered observations,
+including the retry receipt. An unexpected write fails even if a later write
+could have restored the final state.
+
+The three fixture files separately store model tasks, seeded state and oracle
+expectations, and simulated proposals. Only the model tasks and current schema
+are exposed by `pack-tasks`. Score and handoff records are coordinator-side.
+They include the supplied source revision, versioned environment and verifier,
+task lineage, rights reference, and canonical SHA-256 digests for the fixture
+(task and oracle), model input, exact proposal entry strings, and computed
+evidence. Each attempted step includes before and after state digests.
+
+### Reproduce the offline handoff
+
+With Rust and the locked Cargo dependencies cached, run:
+
+```sh
+revision=$(git rev-parse HEAD)
+run_pack() { cargo run --offline --locked --quiet -- pack-handoff "$revision"; }
+first=$(run_pack) && second=$(run_pack) && test "$first" = "$second"
+```
+
+The CLI emits deterministically ordered JSON. The integration test also
+compares two complete runs byte-for-byte and checks the expected verdicts,
+hash bindings, split isolation, retry digests, false claims and invalid writes.
+
+| Family | Passing | Rejected | Unverified |
+| --- | ---: | ---: | ---: |
+| Calendar-free catalog | 2 | 6 | 2 |
+| Document bookkeeping | 2 | 6 | 2 |
+
+Per seed, the complete proposal passes. The three rejected proposals
+attempt an ambiguous lookup, use an unavailable tool, or claim success
+before the recorded goal is verified. The valid prefix without a terminal
+call is unverified. All authored proposals are labeled
+`simulated_project_authored` and have null model identity. The fixtures are
+fresh project-authored material. Training and redistribution rights
+require separate evidence.
+
+### Coordinator handoff
+
+**Ready for offline replay.** The development seeds each provide one verified
+SFT trace candidate, a same-input DPO pair against the false-success proposal,
+and binary reward examples for verified success and the rejected false
+completion. Unverified proposals are excluded from the reward labels.
+The held-out seeds are excluded from development candidates.
+
+| Shared Factory stage | Producer fields | Integration still needed |
+| --- | --- | --- |
+| Export [#559](https://github.com/rmems/synthetic-factory/issues/559) | `input` supplies prompt and tool schemas. `evidence.steps` supplies ordered tool calls and independently replayed observations. `family`, `lineage` and `seed` identify the fixture. | Bind catalog pack and task IDs and produce the shared `training_view` with role messages, plaintext observations, decision basis, outcome and reward. Claims and verifier-only fields stay outside model inputs. Project-authored provenance still needs a license binding. |
+| Admission [#565](https://github.com/rmems/synthetic-factory/issues/565) | Source repo and revision, fixture/input/proposal/evidence digests, before/after state digests, terminal checks, verdict and rejection reason. | Establish a canonical Factory environment and independent replay binding. Verify rights and cross-repository lineage. Families span local splits with disjoint task lineage. Factory must review whether its split policy accepts that granularity. |
+| Teacher handoff [#566](https://github.com/rmems/synthetic-factory/issues/566) | `input` is the solver-facing payload. `proposal_entries` retains the exact action entries for scoring. | Bind teacher route, checkpoint, provider evidence and terms for a future owner-operated run. The simulated traces have no teacher identity. |
+
+Factory compatibility and admission remain blocked on the shared stages.
+This replay supports the producer contribution tracked in
+[Factory #562](https://github.com/rmems/synthetic-factory/issues/562) and
+coordinated in [Factory #564](https://github.com/rmems/synthetic-factory/issues/564).
