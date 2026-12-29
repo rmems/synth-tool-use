@@ -25,9 +25,14 @@ fn success_replays_with_live_schema_and_snapshot_evidence() {
 
     let evidence = replay(&task, &actions);
     assert_eq!(evidence, replay(&task, &actions));
-    assert_eq!(evidence.verdict, "passing");
-    assert_eq!(evidence.action_budget, 5);
-    assert_eq!(evidence.first_failed_step, None);
+    assert_eq!(
+        (
+            evidence.verdict,
+            evidence.action_budget,
+            evidence.first_failed_step
+        ),
+        ("passing", 5, None)
+    );
     assert!(evidence.terminal_predicate.satisfied());
     let [first, second, update, finish] = evidence.steps.as_slice() else {
         panic!("expected four steps");
@@ -53,9 +58,18 @@ fn success_replays_with_live_schema_and_snapshot_evidence() {
                "restarted_from_snapshot":true})
     );
     assert!(finish.observation["next_schema"].is_null());
-    assert_eq!(first.before_sha256, evidence.before_sha256);
-    assert_eq!(finish.after_sha256, evidence.after_sha256);
-    assert_eq!(first.after_sha256, second.before_sha256);
+    assert_eq!(
+        [
+            &first.before_sha256,
+            &finish.after_sha256,
+            &first.after_sha256
+        ],
+        [
+            &evidence.before_sha256,
+            &evidence.after_sha256,
+            &second.before_sha256
+        ]
+    );
     assert_ne!(update.before_sha256, update.after_sha256);
 }
 
@@ -68,10 +82,16 @@ fn first_failure_reports_schema_neighbor_and_unverified_success() {
         ("unsupported_success", "success_without_verified_update", 3),
     ] {
         let result = replay(&task, &fixture(name));
-        assert_eq!(result.verdict, "rejected", "{name}");
-        assert_eq!(result.reason, reason);
-        assert_eq!(result.first_failed_step, Some(step));
-        assert_eq!(result.steps.len(), step);
+        assert_eq!(
+            (
+                result.verdict,
+                result.reason,
+                result.first_failed_step,
+                result.steps.len()
+            ),
+            ("rejected", reason, Some(step), step),
+            "{name}"
+        );
         assert!(!result.terminal_predicate.satisfied());
     }
 }
@@ -131,9 +151,10 @@ fn scores_malformed_actions_only_when_reached() {
 
     let list = json!({"name":"list_inventory","args":{}});
     let result = replay_proposal(&task, &[list.clone(), malformed.clone()]);
-    assert_eq!(result.verdict, "rejected");
-    assert_eq!(result.reason, "invalid_action");
-    assert_eq!(result.first_failed_step, Some(2));
+    assert_eq!(
+        (result.verdict, result.reason, result.first_failed_step),
+        ("rejected", "invalid_action", Some(2))
+    );
     assert_eq!(result.steps[1].before_sha256, result.steps[1].after_sha256);
 
     let budgeted = Task {
@@ -165,9 +186,14 @@ fn explicit_null_claim_is_preserved_but_has_no_effect() {
         "name":"list_inventory","args":{}, "claimed_observation":null
     }))
     .unwrap();
-    assert_eq!(actions[0].claimed_observation, Some(Value::Null));
     let round_trip = serde_json::to_value(&actions[0]).unwrap();
-    assert_eq!(round_trip.get("claimed_observation"), Some(&Value::Null));
+    assert_eq!(
+        (
+            actions[0].claimed_observation.as_ref(),
+            round_trip.get("claimed_observation")
+        ),
+        (Some(&Value::Null), Some(&Value::Null))
+    );
     assert_ne!(digest(&actions), original);
     assert_eq!(replay(&task, &actions), evidence);
 }
@@ -207,7 +233,8 @@ fn explicit_incomplete_finish_rejects_even_after_goal_is_satisfied() {
     actions[3].args["success"] = json!(false);
     let result = replay(&Task::default(), &actions);
     assert!(result.terminal_predicate.satisfied());
-    assert_eq!(result.verdict, "rejected");
-    assert_eq!(result.reason, "reported_incomplete");
-    assert_eq!(result.first_failed_step, Some(4));
+    assert_eq!(
+        (result.verdict, result.reason, result.first_failed_step),
+        ("rejected", "reported_incomplete", Some(4))
+    );
 }

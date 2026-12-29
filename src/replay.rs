@@ -312,48 +312,49 @@ fn goal_error(world: &World, initial: &Simulator, observation: &Value) -> Option
     (!goal.satisfied()).then_some("success_without_verified_update")
 }
 
-fn apply_step(
-    world: &mut World,
-    action: &ProposedAction<'_>,
-    n: usize,
-    budget: usize,
-) -> Result<Value, &'static str> {
-    if n > budget {
-        return Err("action_budget_exceeded");
-    }
-    if world.finished {
-        return Err("action_after_finish");
-    }
-    action.apply(world)
+struct Replay {
+    initial: Simulator,
+    world: World,
+    action_budget: usize,
 }
 
-fn record_step(
-    world: &mut World,
-    initial: &Simulator,
-    action: ProposedAction<'_>,
-    n: usize,
-    budget: usize,
-) -> (Step, Option<&'static str>) {
-    let before_sha256 = digest(world);
-    let (observation, error) = match apply_step(world, &action, n, budget) {
-        Ok(observation) => {
-            let error = goal_error(world, initial, &observation);
-            (observation, error)
+impl Replay {
+    fn apply_step(&mut self, action: &ProposedAction<'_>, n: usize) -> Result<Value, &'static str> {
+        if n > self.action_budget {
+            return Err("action_budget_exceeded");
         }
-        Err(reason) => (Value::Null, Some(reason)),
-    };
-    let step = Step {
-        n,
-        tool_call: action.tool_call(),
-        observation: json!({
-            "result":observation,
-            "error":error,
-            "next_schema":(!world.finished && error.is_none()).then(|| schema(world.simulator.revision))
-        }),
-        before_sha256,
-        after_sha256: digest(world),
-    };
-    (step, error)
+        if self.world.finished {
+            return Err("action_after_finish");
+        }
+        action.apply(&mut self.world)
+    }
+
+    fn record_step(
+        &mut self,
+        action: ProposedAction<'_>,
+        n: usize,
+    ) -> (Step, Option<&'static str>) {
+        let before_sha256 = digest(&self.world);
+        let (observation, error) = match self.apply_step(&action, n) {
+            Ok(observation) => {
+                let error = goal_error(&self.world, &self.initial, &observation);
+                (observation, error)
+            }
+            Err(reason) => (Value::Null, Some(reason)),
+        };
+        let step = Step {
+            n,
+            tool_call: action.tool_call(),
+            observation: json!({
+                "result":observation,
+                "error":error,
+                "next_schema":(!self.world.finished && error.is_none()).then(|| schema(self.world.simulator.revision))
+            }),
+            before_sha256,
+            after_sha256: digest(&self.world),
+        };
+        (step, error)
+    }
 }
 
 pub fn replay(task: &Task, actions: &[Action]) -> Evidence {
@@ -367,14 +368,18 @@ pub fn replay_proposal(task: &Task, actions: &[Value]) -> Evidence {
 
 fn replay_actions<'a>(task: &Task, actions: impl Iterator<Item = ProposedAction<'a>>) -> Evidence {
     let initial = Simulator::seeded(task.seed);
-    let mut world = World::new(initial.clone());
-    let before_sha256 = digest(&world);
+    let mut replay = Replay {
+        world: World::new(initial.clone()),
+        initial,
+        action_budget: task.action_budget,
+    };
+    let before_sha256 = digest(&replay.world);
     let mut steps = Vec::new();
     let mut failure = None;
 
     for (index, action) in actions.enumerate() {
         let n = index + 1;
-        let (step, error) = record_step(&mut world, &initial, action, n, task.action_budget);
+        let (step, error) = replay.record_step(action, n);
         steps.push(step);
         if let Some(reason) = error {
             failure = Some((n, reason));
@@ -384,7 +389,7 @@ fn replay_actions<'a>(task: &Task, actions: impl Iterator<Item = ProposedAction<
 
     let (verdict, reason) = match failure {
         Some((_, reason)) => ("rejected", reason),
-        None if world.finished => ("passing", "verified_goal"),
+        None if replay.world.finished => ("passing", "verified_goal"),
         None => ("unverified", "missing_finish"),
     };
     Evidence {
@@ -393,8 +398,8 @@ fn replay_actions<'a>(task: &Task, actions: impl Iterator<Item = ProposedAction<
         first_failed_step: failure.map(|(step, _)| step),
         action_budget: task.action_budget,
         before_sha256,
-        after_sha256: digest(&world),
-        terminal_predicate: world.goal(&initial),
+        after_sha256: digest(&replay.world),
+        terminal_predicate: replay.world.goal(&replay.initial),
         steps,
     }
 }
