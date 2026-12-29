@@ -265,9 +265,10 @@ fn check_numeric_token(raw_args: Option<&RawValue>, field: &str) -> Result<(), &
     let Some(token) = args.get(field).map(|raw| raw.get()) else {
         return Ok(());
     };
-    if field == "cursor" && token == "null"
-        || token.starts_with(|c: char| c == '-' || c.is_ascii_digit())
-    {
+    if field == "cursor" && token == "null" {
+        return Ok(());
+    }
+    if token.starts_with(['-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9']) {
         return Ok(());
     }
     Err("invalid_arguments")
