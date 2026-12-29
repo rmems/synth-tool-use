@@ -1,0 +1,9 @@
+{
+  "fixture_id": "inventory-schema-restart-v1",
+  "family": "tool-world-inventory",
+  "split": "train",
+  "seed": 42,
+  "action_budget": 5,
+  "prompt": "Find erasers by following inventory pagination. When the category update becomes available, assign erasers to stationery. Preserve pencils and notebooks. After the simulator restarts, report success only if the update is confirmed.",
+  "rights_reference": "README.md#fixture-provenance"
+}
