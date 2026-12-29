@@ -26,7 +26,11 @@ Replay uses only the tool name and arguments. Invalid calls, writes to
 neighbors, false success claims, and budget overflow stop replay at the first
 failure. A malformed entry in a readable action array is rejected when replay
 reaches it. CLI scores include the original JSON entries alongside the parsed
-proposal so duplicate fields remain visible in the record. A trace that ends without `finish` is unverified if every attempted
+proposal so duplicate fields remain visible in the record. If an entry cannot
+be projected into a JSON value, the projection contains its original text.
+`proposal_sha256` hashes the parsed projection, and
+`raw_proposal_entries_sha256` hashes the array of original entry strings.
+An entry with an invalid envelope has a null evidence `tool_call`. A trace that ends without `finish` is unverified if every attempted
 action was valid. Every proposed call, including `finish`, costs one action.
 
 The goal predicate checks discovery of page two, restart, exact equality of

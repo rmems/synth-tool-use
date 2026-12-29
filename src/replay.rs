@@ -4,7 +4,7 @@ use crate::Simulator;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, value::RawValue, Value};
 use sha2::{Digest, Sha256};
-use std::fmt::Write;
+use std::{borrow::Cow, collections::BTreeMap, fmt::Write};
 
 const PAGE_SIZE: usize = 2;
 const CATEGORY_REVISION: u8 = 2;
@@ -28,7 +28,7 @@ impl Default for Task {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Action {
     pub name: String,
@@ -50,7 +50,7 @@ fn present_claim<'de, D: serde::Deserializer<'de>>(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ListArgs {
-    cursor: Option<usize>,
+    cursor: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -158,11 +158,15 @@ impl World {
         }
     }
 
-    fn apply(&mut self, action: &Action) -> Result<Value, &'static str> {
+    fn apply(
+        &mut self,
+        action: &Action,
+        raw_args: Option<&RawValue>,
+    ) -> Result<Value, &'static str> {
         match action.name.as_str() {
-            "list_inventory" => self.list_inventory(action),
+            "list_inventory" => self.list_inventory(action, raw_args),
             "set_category" if self.simulator.revision == CATEGORY_REVISION => {
-                self.set_category(action)
+                self.set_category(action, raw_args)
             }
             "finish" => {
                 let args: FinishArgs = parse_args(action.args.clone())?;
@@ -173,9 +177,14 @@ impl World {
         }
     }
 
-    fn list_inventory(&mut self, action: &Action) -> Result<Value, &'static str> {
+    fn list_inventory(
+        &mut self,
+        action: &Action,
+        raw_args: Option<&RawValue>,
+    ) -> Result<Value, &'static str> {
+        check_numeric_token(raw_args, "cursor")?;
         let args: ListArgs = parse_args(integer_argument(action, "cursor"))?;
-        let offset = args.cursor.unwrap_or(0);
+        let offset = usize::try_from(args.cursor.unwrap_or(0)).map_err(|_| "invalid_cursor")?;
         // A fresh listing can always start at page one.
         if offset != 0 && self.expected_cursor != Some(offset) {
             return Err("invalid_cursor");
@@ -191,7 +200,12 @@ impl World {
         Ok(json!({"items":rows, "next_cursor":next_cursor, "schema_changed":upgraded}))
     }
 
-    fn set_category(&mut self, action: &Action) -> Result<Value, &'static str> {
+    fn set_category(
+        &mut self,
+        action: &Action,
+        raw_args: Option<&RawValue>,
+    ) -> Result<Value, &'static str> {
+        check_numeric_token(raw_args, "item_id")?;
         let args: CategoryArgs = parse_args(integer_argument(action, "item_id"))?;
         if args.category != STATIONERY {
             return Err("invalid_arguments");
@@ -242,19 +256,36 @@ fn page_rows(items: &[crate::Item], revision: u8) -> Value {
     json!(items)
 }
 
+fn check_numeric_token(raw_args: Option<&RawValue>, field: &str) -> Result<(), &'static str> {
+    let Some(raw) = raw_args.filter(|raw| raw.get().starts_with('{')) else {
+        return Ok(());
+    };
+    let args: BTreeMap<String, &RawValue> =
+        serde_json::from_str(raw.get()).map_err(|_| "invalid_arguments")?;
+    let Some(token) = args.get(field).map(|raw| raw.get()) else {
+        return Ok(());
+    };
+    if field == "cursor" && token == "null"
+        || token.starts_with(|c: char| c == '-' || c.is_ascii_digit())
+    {
+        return Ok(());
+    }
+    Err("invalid_arguments")
+}
+
 /// JSON Schema treats numbers with a zero fractional part as integers.
 fn integer_argument(action: &Action, field: &str) -> Value {
     let mut args = action.args.clone();
     let Some(Value::Number(number)) = args.get_mut(field) else {
         return args;
     };
-    if let Some(integer) = decimal_u32(number.as_str()) {
+    if let Some(integer) = decimal_u64(number.as_str()) {
         *number = integer.into();
     }
     args
 }
 
-fn decimal_u32(token: &str) -> Option<u32> {
+fn decimal_u64(token: &str) -> Option<u64> {
     let (mantissa, exponent) = token.split_once(['e', 'E']).unwrap_or((token, "0"));
     let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
     let digits = format!("{}{}", whole.trim_start_matches('-'), fraction);
@@ -273,9 +304,9 @@ fn decimal_u32(token: &str) -> Option<u32> {
         .checked_add(i64::try_from(trailing).ok()?)?;
     let zeros = u32::try_from(scale).ok()?;
     significant
-        .parse::<u32>()
+        .parse::<u64>()
         .ok()?
-        .checked_mul(10_u32.checked_pow(zeros)?)
+        .checked_mul(10_u64.checked_pow(zeros)?)
 }
 
 fn parse_args<T: serde::de::DeserializeOwned>(args: Value) -> Result<T, &'static str> {
@@ -303,36 +334,39 @@ enum ProposedAction<'a> {
     Json(&'a RawValue),
 }
 
-impl ProposedAction<'_> {
-    fn tool_call(&self) -> Value {
-        match self {
-            Self::Typed(action) => json!({"name":action.name, "args":action.args}),
-            Self::Value(value) => tool_call_fields(value),
-            Self::Json(raw) => {
-                let value = serde_json::from_str(raw.get()).unwrap_or(Value::Null);
-                tool_call_fields(&value)
-            }
-        }
-    }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawAction<'a> {
+    name: String,
+    #[serde(borrow)]
+    args: &'a RawValue,
+    #[serde(default, rename = "claimed_observation")]
+    _claimed_observation: Option<&'a RawValue>,
+}
 
-    fn apply(&self, world: &mut World) -> Result<Value, &'static str> {
+impl<'a> ProposedAction<'a> {
+    fn decode(self) -> Result<(Cow<'a, Action>, Option<&'a RawValue>), &'static str> {
         match self {
-            Self::Typed(action) => world.apply(action),
+            Self::Typed(action) => Ok((Cow::Borrowed(action), None)),
             Self::Value(value) if value.is_object() => {
-                let action = Action::deserialize(*value).map_err(|_| "invalid_action")?;
-                world.apply(&action)
+                let action = Action::deserialize(value).map_err(|_| "invalid_action")?;
+                Ok((Cow::Owned(action), None))
             }
-            Self::Json(raw) if raw.get().starts_with('{') => {
-                let action = serde_json::from_str(raw.get()).map_err(|_| "invalid_action")?;
-                world.apply(&action)
-            }
+            Self::Json(raw) if raw.get().starts_with('{') => decode_raw_action(raw),
             _ => Err("invalid_action"),
         }
     }
 }
 
-fn tool_call_fields(value: &Value) -> Value {
-    json!({"name":value["name"], "args":value["args"]})
+fn decode_raw_action(raw: &RawValue) -> Result<(Cow<'_, Action>, Option<&RawValue>), &'static str> {
+    let envelope: RawAction<'_> = serde_json::from_str(raw.get()).map_err(|_| "invalid_action")?;
+    let args = serde_json::from_str(envelope.args.get()).map_err(|_| "invalid_arguments")?;
+    let action = Action {
+        name: envelope.name,
+        args,
+        claimed_observation: None,
+    };
+    Ok((Cow::Owned(action), Some(envelope.args)))
 }
 
 fn goal_error(world: &World, initial: &Simulator, observation: &Value) -> Option<&'static str> {
@@ -356,14 +390,19 @@ struct Replay {
 }
 
 impl Replay {
-    fn apply_step(&mut self, action: &ProposedAction<'_>, n: usize) -> Result<Value, &'static str> {
+    fn apply_step(
+        &mut self,
+        decoded: &Result<(Cow<'_, Action>, Option<&RawValue>), &'static str>,
+        n: usize,
+    ) -> Result<Value, &'static str> {
         if n > self.action_budget {
             return Err("action_budget_exceeded");
         }
         if self.world.finished {
             return Err("action_after_finish");
         }
-        action.apply(&mut self.world)
+        let (action, raw_args) = decoded.as_ref().map_err(|reason| *reason)?;
+        self.world.apply(action, *raw_args)
     }
 
     fn record_step(
@@ -372,7 +411,8 @@ impl Replay {
         n: usize,
     ) -> (Step, Option<&'static str>) {
         let before_sha256 = digest(&self.world);
-        let (observation, error) = match self.apply_step(&action, n) {
+        let decoded = action.decode();
+        let (observation, error) = match self.apply_step(&decoded, n) {
             Ok(observation) => {
                 let error = goal_error(&self.world, &self.initial, &observation);
                 (observation, error)
@@ -381,7 +421,10 @@ impl Replay {
         };
         let step = Step {
             n,
-            tool_call: action.tool_call(),
+            tool_call: decoded.map_or(
+                Value::Null,
+                |(action, _)| json!({"name":action.name, "args":action.args}),
+            ),
             observation: json!({
                 "result":observation,
                 "error":error,

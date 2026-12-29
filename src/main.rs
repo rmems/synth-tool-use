@@ -6,17 +6,13 @@ use std::{
 };
 use synth_tool_use::replay::{digest, model_input, replay_json, replay_proposal, Evidence, Task};
 
-struct Proposal<'a, T> {
-    actions: &'a [T],
+struct Proposal<'a> {
+    actions: &'a [Value],
     origin: &'static str,
     evidence: Evidence,
 }
 
-fn record(
-    task: &Task,
-    source_revision: &str,
-    proposal: Proposal<'_, impl serde::Serialize>,
-) -> Value {
+fn record(task: &Task, source_revision: &str, proposal: Proposal<'_>) -> Value {
     let input = model_input(task);
     let Proposal {
         actions,
@@ -41,17 +37,19 @@ fn record(
 
 fn score(task: &Task, revision: &str) -> Result<Value, serde_json::Error> {
     let actions: Vec<Box<RawValue>> = serde_json::from_reader(io::stdin().lock())?;
+    let parsed: Vec<_> = actions
+        .iter()
+        .map(|entry| serde_json::from_str(entry.get()).unwrap_or_else(|_| json!(entry.get())))
+        .collect();
     let proposal = Proposal {
-        actions: &actions,
+        actions: &parsed,
         origin: "external_proposal_unverified_origin",
         evidence: replay_json(task, &actions),
     };
     let mut result = record(task, revision, proposal);
-    // Keep the submitted entries available even when an envelope is ambiguous.
-    result["raw_proposal_entries"] = json!(actions
-        .iter()
-        .map(|action| action.get())
-        .collect::<Vec<_>>());
+    let raw_entries: Vec<_> = actions.iter().map(|action| action.get()).collect();
+    result["raw_proposal_entries_sha256"] = json!(digest(&raw_entries));
+    result["raw_proposal_entries"] = json!(raw_entries);
     Ok(result)
 }
 
