@@ -33,8 +33,18 @@ impl Default for Task {
 pub struct Action {
     pub name: String,
     pub args: Value,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present_claim",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub claimed_observation: Option<Value>,
+}
+
+fn present_claim<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(deserializer).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -150,59 +160,62 @@ impl World {
 
     fn apply(&mut self, action: &Action) -> Result<Value, &'static str> {
         match action.name.as_str() {
-            "list_inventory" => {
-                let args: ListArgs = parse_args(action)?;
-                let offset = args.cursor.unwrap_or(0);
-                // A fresh listing can always start at page one.
-                if offset != 0 && self.expected_cursor != Some(offset) {
-                    return Err("invalid_cursor");
-                }
-                let (items, next_cursor) = self.simulator.page(offset, PAGE_SIZE);
-                let mut rows = json!(items);
-                if self.simulator.revision == 1 {
-                    for item in rows.as_array_mut().expect("page array") {
-                        item.as_object_mut()
-                            .expect("item object")
-                            .remove("category");
-                    }
-                }
-                self.expected_cursor = next_cursor;
-                let upgraded = offset == PAGE_SIZE && self.simulator.revision == 1;
-                if upgraded {
-                    self.discovered_second_page = true;
-                    self.simulator.revision = CATEGORY_REVISION;
-                }
-                Ok(json!({"items":rows, "next_cursor":next_cursor, "schema_changed":upgraded}))
-            }
+            "list_inventory" => self.list_inventory(action),
             "set_category" if self.simulator.revision == CATEGORY_REVISION => {
-                let args: CategoryArgs = parse_args(action)?;
-                if args.category != STATIONERY {
-                    return Err("invalid_arguments");
-                }
-                if !self.simulator.revise(args.item_id) {
-                    return Err("unknown_item");
-                }
-                let restarted = !self.restarted;
-                if restarted {
-                    let snapshot = self.simulator.clone();
-                    self.simulator = Simulator::restart(snapshot);
-                    self.expected_cursor = Some(0);
-                    self.restarted = true;
-                }
-                let item = self
-                    .simulator
-                    .items
-                    .iter()
-                    .find(|item| item.id == args.item_id);
-                Ok(json!({"item":item, "restarted_from_snapshot":restarted}))
+                self.set_category(action)
             }
             "finish" => {
-                let args: FinishArgs = parse_args(action)?;
+                let args: FinishArgs = parse_args(action.args.clone())?;
                 self.finished = true;
                 Ok(json!({"reported_success":args.success}))
             }
             _ => Err("tool_unavailable"),
         }
+    }
+
+    fn list_inventory(&mut self, action: &Action) -> Result<Value, &'static str> {
+        let args: ListArgs = parse_args(integer_argument(action, "cursor"))?;
+        let offset = args.cursor.unwrap_or(0);
+        // A fresh listing can always start at page one.
+        if offset != 0 && self.expected_cursor != Some(offset) {
+            return Err("invalid_cursor");
+        }
+        let (items, next_cursor) = self.simulator.page(offset, PAGE_SIZE);
+        let rows = page_rows(items, self.simulator.revision);
+        self.expected_cursor = next_cursor;
+        let upgraded = offset == PAGE_SIZE && self.simulator.revision == 1;
+        if upgraded {
+            self.discovered_second_page = true;
+            self.simulator.revision = CATEGORY_REVISION;
+        }
+        Ok(json!({"items":rows, "next_cursor":next_cursor, "schema_changed":upgraded}))
+    }
+
+    fn set_category(&mut self, action: &Action) -> Result<Value, &'static str> {
+        let args: CategoryArgs = parse_args(integer_argument(action, "item_id"))?;
+        if args.category != STATIONERY {
+            return Err("invalid_arguments");
+        }
+        if !self.simulator.revise(args.item_id) {
+            return Err("unknown_item");
+        }
+        let restarted = self.restart_after_first_write();
+        let item = self
+            .simulator
+            .items
+            .iter()
+            .find(|item| item.id == args.item_id);
+        Ok(json!({"item":item, "restarted_from_snapshot":restarted}))
+    }
+
+    fn restart_after_first_write(&mut self) -> bool {
+        if self.restarted {
+            return false;
+        }
+        self.simulator = Simulator::restart(self.simulator.clone());
+        self.expected_cursor = Some(0);
+        self.restarted = true;
+        true
     }
 
     fn goal(&self, initial: &Simulator) -> Goal {
@@ -219,16 +232,40 @@ impl World {
     }
 }
 
-fn parse_args<T: serde::de::DeserializeOwned>(action: &Action) -> Result<T, &'static str> {
-    if !action.args.is_object() {
+fn page_rows(items: &[crate::Item], revision: u8) -> Value {
+    if revision == 1 {
+        return json!(items
+            .iter()
+            .map(|item| json!({"id":item.id, "name":item.name, "quantity":item.quantity}))
+            .collect::<Vec<_>>());
+    }
+    json!(items)
+}
+
+/// JSON Schema treats numbers with a zero fractional part as integers.
+fn integer_argument(action: &Action, field: &str) -> Value {
+    let mut args = action.args.clone();
+    let Some(number) = args.get_mut(field).filter(|value| value.is_f64()) else {
+        return args;
+    };
+    let value = number.as_f64().expect("floating-point number");
+    if (0.0..=f64::from(u32::MAX)).contains(&value) && value.fract() == 0.0 {
+        *number = json!(value as u32);
+    }
+    args
+}
+
+fn parse_args<T: serde::de::DeserializeOwned>(args: Value) -> Result<T, &'static str> {
+    if !args.is_object() {
         return Err("invalid_arguments");
     }
-    serde_json::from_value(action.args.clone()).map_err(|_| "invalid_arguments")
+    serde_json::from_value(args).map_err(|_| "invalid_arguments")
 }
 
 /// SHA-256 of compact UTF-8 JSON with sorted object keys.
 pub fn digest(value: &impl Serialize) -> String {
-    let normalized = serde_json::to_value(value).expect("serializable replay record");
+    let mut normalized = serde_json::to_value(value).expect("serializable replay record");
+    normalized.sort_all_objects();
     let bytes = serde_json::to_vec(&normalized).expect("serializable JSON value");
     let mut hex = String::with_capacity(64);
     for byte in Sha256::digest(bytes) {
@@ -237,52 +274,110 @@ pub fn digest(value: &impl Serialize) -> String {
     hex
 }
 
+enum ProposedAction<'a> {
+    Typed(&'a Action),
+    Raw(&'a Value),
+}
+
+impl ProposedAction<'_> {
+    fn tool_call(&self) -> Value {
+        match self {
+            Self::Typed(action) => json!({"name":action.name, "args":action.args}),
+            Self::Raw(value) => json!({"name":value["name"], "args":value["args"]}),
+        }
+    }
+
+    fn apply(&self, world: &mut World) -> Result<Value, &'static str> {
+        match self {
+            Self::Typed(action) => world.apply(action),
+            Self::Raw(value) => {
+                let action = Action::deserialize(*value).map_err(|_| "invalid_action")?;
+                world.apply(&action)
+            }
+        }
+    }
+}
+
+fn goal_error(world: &World, initial: &Simulator, observation: &Value) -> Option<&'static str> {
+    let goal = world.goal(initial);
+    if !goal.neighbors_preserved {
+        return Some("neighbor_changed");
+    }
+    if !world.finished {
+        return None;
+    }
+    if observation["reported_success"] == false {
+        return Some("reported_incomplete");
+    }
+    (!goal.satisfied()).then_some("success_without_verified_update")
+}
+
+fn apply_step(
+    world: &mut World,
+    action: &ProposedAction<'_>,
+    n: usize,
+    budget: usize,
+) -> Result<Value, &'static str> {
+    if n > budget {
+        return Err("action_budget_exceeded");
+    }
+    if world.finished {
+        return Err("action_after_finish");
+    }
+    action.apply(world)
+}
+
+fn record_step(
+    world: &mut World,
+    initial: &Simulator,
+    action: ProposedAction<'_>,
+    n: usize,
+    budget: usize,
+) -> (Step, Option<&'static str>) {
+    let before_sha256 = digest(world);
+    let (observation, error) = match apply_step(world, &action, n, budget) {
+        Ok(observation) => {
+            let error = goal_error(world, initial, &observation);
+            (observation, error)
+        }
+        Err(reason) => (Value::Null, Some(reason)),
+    };
+    let step = Step {
+        n,
+        tool_call: action.tool_call(),
+        observation: json!({
+            "result":observation,
+            "error":error,
+            "next_schema":(!world.finished && error.is_none()).then(|| schema(world.simulator.revision))
+        }),
+        before_sha256,
+        after_sha256: digest(world),
+    };
+    (step, error)
+}
+
 pub fn replay(task: &Task, actions: &[Action]) -> Evidence {
+    replay_actions(task, actions.iter().map(ProposedAction::Typed))
+}
+
+/// Score a readable proposal array, validating action envelopes as they are reached.
+pub fn replay_proposal(task: &Task, actions: &[Value]) -> Evidence {
+    replay_actions(task, actions.iter().map(ProposedAction::Raw))
+}
+
+fn replay_actions<'a>(task: &Task, actions: impl Iterator<Item = ProposedAction<'a>>) -> Evidence {
     let initial = Simulator::seeded(task.seed);
     let mut world = World::new(initial.clone());
     let before_sha256 = digest(&world);
     let mut steps = Vec::new();
     let mut failure = None;
 
-    for (index, action) in actions.iter().enumerate() {
+    for (index, action) in actions.enumerate() {
         let n = index + 1;
-        let before = digest(&world);
-        let result = if n > task.action_budget {
-            Err("action_budget_exceeded")
-        } else if world.finished {
-            Err("action_after_finish")
-        } else {
-            world.apply(action)
-        };
-        let (observation, error) = match result {
-            Ok(observation) => {
-                let goal = world.goal(&initial);
-                let error = if !goal.neighbors_preserved {
-                    Some("neighbor_changed")
-                } else if world.finished && observation["reported_success"] == false {
-                    Some("reported_incomplete")
-                } else if world.finished && !goal.satisfied() {
-                    Some("success_without_verified_update")
-                } else {
-                    None
-                };
-                (observation, error)
-            }
-            Err(reason) => (Value::Null, Some(reason)),
-        };
-        failure = error.map(|reason| (n, reason));
-        steps.push(Step {
-            n,
-            tool_call: json!({"name":action.name, "args":action.args}),
-            observation: json!({
-                "result":observation,
-                "error":error,
-                "next_schema":(!world.finished && failure.is_none()).then(|| schema(world.simulator.revision))
-            }),
-            before_sha256: before,
-            after_sha256: digest(&world),
-        });
-        if failure.is_some() {
+        let (step, error) = record_step(&mut world, &initial, action, n, task.action_budget);
+        steps.push(step);
+        if let Some(reason) = error {
+            failure = Some((n, reason));
             break;
         }
     }

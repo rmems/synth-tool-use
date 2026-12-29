@@ -22,7 +22,8 @@ Each action is a JSON object with `name`, `args`, and an optional
 `claimed_observation`. The verifier hashes the proposal including claims.
 Replay uses only the tool name and arguments. Invalid calls, writes to
 neighbors, false success claims, and budget overflow stop replay at the first
-failure. A trace that ends without `finish` is unverified if every attempted
+failure. A malformed entry in a readable action array is rejected when replay
+reaches it. A trace that ends without `finish` is unverified if every attempted
 action was valid. Every proposed call, including `finish`, costs one action.
 
 The goal predicate checks discovery of page two, restart, exact equality of

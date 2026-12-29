@@ -116,3 +116,98 @@ fn enforces_protocol_budget_and_completion() {
     actions[0].args = json!({"offset":0});
     assert_eq!(replay(&task, &actions).reason, "invalid_arguments");
 }
+
+#[test]
+fn scores_malformed_actions_only_when_reached() {
+    use synth_tool_use::replay::replay_proposal;
+
+    let task = Task::default();
+    let malformed = json!({"name":"list_inventory"});
+    let premature = json!({"name":"set_category","args":{"item_id":3,"category":"stationery"}});
+    let result = replay_proposal(&task, &[premature, malformed.clone()]);
+    assert_eq!(result.reason, "tool_unavailable");
+    assert_eq!(result.first_failed_step, Some(1));
+    assert_eq!(result.steps.len(), 1);
+
+    let list = json!({"name":"list_inventory","args":{}});
+    let result = replay_proposal(&task, &[list.clone(), malformed.clone()]);
+    assert_eq!(result.verdict, "rejected");
+    assert_eq!(result.reason, "invalid_action");
+    assert_eq!(result.first_failed_step, Some(2));
+    assert_eq!(result.steps[1].before_sha256, result.steps[1].after_sha256);
+
+    let budgeted = Task {
+        action_budget: 1,
+        ..Task::default()
+    };
+    let result = replay_proposal(&budgeted, &[list, malformed.clone()]);
+    assert_eq!(result.reason, "action_budget_exceeded");
+    assert_eq!(result.first_failed_step, Some(2));
+
+    let mut complete = serde_json::to_value(fixture("success"))
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .clone();
+    complete.push(malformed);
+    let result = replay_proposal(&task, &complete);
+    assert_eq!(result.reason, "action_after_finish");
+    assert_eq!(result.first_failed_step, Some(5));
+}
+
+#[test]
+fn explicit_null_claim_is_preserved_but_has_no_effect() {
+    let task = Task::default();
+    let mut actions = fixture("success");
+    let original = digest(&actions);
+    let evidence = replay(&task, &actions);
+    actions[0] = serde_json::from_value(json!({
+        "name":"list_inventory","args":{}, "claimed_observation":null
+    }))
+    .unwrap();
+    assert_eq!(actions[0].claimed_observation, Some(Value::Null));
+    let round_trip = serde_json::to_value(&actions[0]).unwrap();
+    assert_eq!(round_trip.get("claimed_observation"), Some(&Value::Null));
+    assert_ne!(digest(&actions), original);
+    assert_eq!(replay(&task, &actions), evidence);
+}
+
+#[test]
+fn integer_arguments_accept_integral_decimals() {
+    let task = Task::default();
+    let mut actions = fixture("success");
+    let expected = replay(&task, &actions);
+    actions[1].args["cursor"] = json!(2.0);
+    actions[2].args["item_id"] = json!(3.0);
+    let actual = replay(&task, &actions);
+    assert_eq!(actual.verdict, "passing");
+    assert_eq!(actual.after_sha256, expected.after_sha256);
+    assert_eq!(actual.steps[1].tool_call["args"]["cursor"], json!(2.0));
+
+    actions[2].args["item_id"] = json!(3.5);
+    assert_eq!(replay(&task, &actions).reason, "invalid_arguments");
+    actions[2].args["item_id"] = json!(4294967296.0);
+    assert_eq!(replay(&task, &actions).reason, "invalid_arguments");
+    actions[1].args["cursor"] = json!(2.5);
+    assert_eq!(replay(&task, &actions).first_failed_step, Some(2));
+}
+
+#[test]
+fn digest_sorts_nested_keys_and_preserves_array_order() {
+    let unsorted: Value = serde_json::from_str(r#"{"z":[{"b":2,"a":1},0],"a":null}"#).unwrap();
+    let sorted: Value = serde_json::from_str(r#"{"a":null,"z":[{"a":1,"b":2},0]}"#).unwrap();
+    let reordered = json!({"a":null,"z":[0,{"a":1,"b":2}]});
+    assert_eq!(digest(&unsorted), digest(&sorted));
+    assert_ne!(digest(&unsorted), digest(&reordered));
+}
+
+#[test]
+fn explicit_incomplete_finish_rejects_even_after_goal_is_satisfied() {
+    let mut actions = fixture("success");
+    actions[3].args["success"] = json!(false);
+    let result = replay(&Task::default(), &actions);
+    assert!(result.terminal_predicate.satisfied());
+    assert_eq!(result.verdict, "rejected");
+    assert_eq!(result.reason, "reported_incomplete");
+    assert_eq!(result.first_failed_step, Some(4));
+}
