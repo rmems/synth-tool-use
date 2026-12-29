@@ -30,7 +30,10 @@ proposal so duplicate fields remain visible in the record. If an entry cannot
 be projected into a JSON value, the projection contains its original text.
 `proposal_sha256` hashes the parsed projection, and
 `raw_proposal_entries_sha256` hashes the array of original entry strings.
-An entry with an invalid envelope has a null evidence `tool_call`. A trace that ends without `finish` is unverified if every attempted
+An entry with an invalid envelope or skipped because of budget or completion
+has a null evidence `tool_call`. A raw call rejected for invalid arguments
+records `tool_call.args_raw` as the original argument text.
+A trace that ends without `finish` is unverified if every attempted
 action was valid. Every proposed call, including `finish`, costs one action.
 
 The goal predicate checks discovery of page two, restart, exact equality of

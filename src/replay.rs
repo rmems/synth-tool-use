@@ -298,16 +298,20 @@ fn decimal_u64(token: &str) -> Option<u64> {
         return None;
     }
     let trailing = digits.len() - digits.trim_end_matches('0').len();
-    let scale = exponent
-        .parse::<i64>()
-        .ok()?
-        .checked_sub(i64::try_from(fraction.len()).ok()?)?
-        .checked_add(i64::try_from(trailing).ok()?)?;
-    let zeros = u32::try_from(scale).ok()?;
+    let zeros = decimal_zeros(exponent, fraction.len(), trailing)?;
     significant
         .parse::<u64>()
         .ok()?
         .checked_mul(10_u64.checked_pow(zeros)?)
+}
+
+fn decimal_zeros(exponent: &str, fractional: usize, trailing: usize) -> Option<u32> {
+    let scale = exponent
+        .parse::<i64>()
+        .ok()?
+        .checked_sub(i64::try_from(fractional).ok()?)?
+        .checked_add(i64::try_from(trailing).ok()?)?;
+    u32::try_from(scale).ok()
 }
 
 fn parse_args<T: serde::de::DeserializeOwned>(args: Value) -> Result<T, &'static str> {
@@ -345,8 +349,10 @@ struct RawAction<'a> {
     _claimed_observation: Option<&'a RawValue>,
 }
 
+type DecodedAction<'a> = (Cow<'a, Action>, Option<&'a RawValue>);
+
 impl<'a> ProposedAction<'a> {
-    fn decode(self) -> Result<(Cow<'a, Action>, Option<&'a RawValue>), &'static str> {
+    fn decode(self) -> Result<DecodedAction<'a>, &'static str> {
         match self {
             Self::Typed(action) => Ok((Cow::Borrowed(action), None)),
             Self::Value(value) if value.is_object() => {
@@ -359,7 +365,7 @@ impl<'a> ProposedAction<'a> {
     }
 }
 
-fn decode_raw_action(raw: &RawValue) -> Result<(Cow<'_, Action>, Option<&RawValue>), &'static str> {
+fn decode_raw_action(raw: &RawValue) -> Result<DecodedAction<'_>, &'static str> {
     let envelope: RawAction<'_> = serde_json::from_str(raw.get()).map_err(|_| "invalid_action")?;
     let args = serde_json::from_str(envelope.args.get()).map_err(|_| "invalid_arguments")?;
     let action = Action {
@@ -368,6 +374,15 @@ fn decode_raw_action(raw: &RawValue) -> Result<(Cow<'_, Action>, Option<&RawValu
         claimed_observation: None,
     };
     Ok((Cow::Owned(action), Some(envelope.args)))
+}
+
+fn recorded_call((action, raw_args): DecodedAction<'_>, error: Option<&'static str>) -> Value {
+    match (error, raw_args) {
+        (Some("invalid_arguments"), Some(raw)) => {
+            json!({"name": action.name, "args_raw": raw.get()})
+        }
+        _ => json!({"name": action.name, "args": action.args}),
+    }
 }
 
 fn goal_error(world: &World, initial: &Simulator, observation: &Value) -> Option<&'static str> {
@@ -391,19 +406,25 @@ struct Replay {
 }
 
 impl Replay {
-    fn apply_step(
-        &mut self,
-        decoded: &Result<(Cow<'_, Action>, Option<&RawValue>), &'static str>,
-        n: usize,
-    ) -> Result<Value, &'static str> {
+    fn check_step(&self, n: usize) -> Result<(), &'static str> {
         if n > self.action_budget {
             return Err("action_budget_exceeded");
         }
         if self.world.finished {
             return Err("action_after_finish");
         }
-        let (action, raw_args) = decoded.as_ref().map_err(|reason| *reason)?;
-        self.world.apply(action, *raw_args)
+        Ok(())
+    }
+
+    fn execute_step(&mut self, decoded: &DecodedAction<'_>) -> (Value, Option<&'static str>) {
+        let (action, raw_args) = decoded;
+        match self.world.apply(action, *raw_args) {
+            Ok(observation) => {
+                let error = goal_error(&self.world, &self.initial, &observation);
+                (observation, error)
+            }
+            Err(reason) => (Value::Null, Some(reason)),
+        }
     }
 
     fn record_step(
@@ -412,20 +433,14 @@ impl Replay {
         n: usize,
     ) -> (Step, Option<&'static str>) {
         let before_sha256 = digest(&self.world);
-        let decoded = action.decode();
-        let (observation, error) = match self.apply_step(&decoded, n) {
-            Ok(observation) => {
-                let error = goal_error(&self.world, &self.initial, &observation);
-                (observation, error)
-            }
-            Err(reason) => (Value::Null, Some(reason)),
+        let decoded = self.check_step(n).and_then(|()| action.decode());
+        let (observation, error) = match &decoded {
+            Ok(action) => self.execute_step(action),
+            Err(reason) => (Value::Null, Some(*reason)),
         };
         let step = Step {
             n,
-            tool_call: decoded.map_or(
-                Value::Null,
-                |(action, _)| json!({"name":action.name, "args":action.args}),
-            ),
+            tool_call: decoded.map_or(Value::Null, |action| recorded_call(action, error)),
             observation: json!({
                 "result":observation,
                 "error":error,

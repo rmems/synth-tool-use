@@ -80,15 +80,19 @@ fn handoff(task: &Task, revision: &str) -> Result<Value, serde_json::Error> {
     }))
 }
 
+fn command_output(task: &Task, args: &[&str]) -> Result<Value, Box<dyn Error>> {
+    match args {
+        ["task"] => Ok(model_input(task)),
+        ["score", revision] => Ok(score(task, revision)?),
+        ["handoff", revision] => Ok(handoff(task, revision)?),
+        _ => Err("usage: synth-tool-use task | score REVISION | handoff REVISION".into()),
+    }
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    let task = Task::default();
-    let output = match args.as_slice() {
-        [command] if command == "task" => model_input(&task),
-        [command, revision] if command == "score" => score(&task, revision)?,
-        [command, revision] if command == "handoff" => handoff(&task, revision)?,
-        _ => return Err("usage: synth-tool-use task | score REVISION | handoff REVISION".into()),
-    };
+    let command: Vec<_> = args.iter().map(String::as_str).collect();
+    let output = command_output(&Task::default(), &command)?;
     writeln!(
         io::stdout().lock(),
         "{}",

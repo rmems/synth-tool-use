@@ -37,21 +37,7 @@ fn success_replays_with_live_schema_and_snapshot_evidence() {
     let [first, second, update, finish] = evidence.steps.as_slice() else {
         panic!("expected four steps");
     };
-    assert_eq!(
-        first.observation["result"],
-        json!({"items":[{"id":1,"name":"pencils","quantity":10},
-                        {"id":2,"name":"notebooks","quantity":5}],
-               "next_cursor":2,"schema_changed":false})
-    );
-    assert_eq!(first.observation["next_schema"], input["schema"]);
-    assert_eq!(
-        second.observation["result"]["items"],
-        json!([{"id":3,"name":"erasers","quantity":7}])
-    );
-    assert_eq!(
-        tool_names(&second.observation["next_schema"]),
-        ["list_inventory", "finish", "set_category"]
-    );
+    assert_discovery(first, second, &input["schema"]);
     assert_eq!(
         update.observation["result"],
         json!({"item":{"id":3,"name":"erasers","quantity":7,"category":"stationery"},
@@ -71,6 +57,28 @@ fn success_replays_with_live_schema_and_snapshot_evidence() {
         ]
     );
     assert_ne!(update.before_sha256, update.after_sha256);
+}
+
+fn assert_discovery(
+    first: &synth_tool_use::replay::Step,
+    second: &synth_tool_use::replay::Step,
+    initial_schema: &Value,
+) {
+    assert_eq!(
+        first.observation["result"],
+        json!({"items":[{"id":1,"name":"pencils","quantity":10},
+                        {"id":2,"name":"notebooks","quantity":5}],
+               "next_cursor":2,"schema_changed":false})
+    );
+    assert_eq!(first.observation["next_schema"], *initial_schema);
+    assert_eq!(
+        second.observation["result"]["items"],
+        json!([{"id":3,"name":"erasers","quantity":7}])
+    );
+    assert_eq!(
+        tool_names(&second.observation["next_schema"]),
+        ["list_inventory", "finish", "set_category"]
+    );
 }
 
 #[test]
@@ -287,5 +295,65 @@ fn raw_json_integer_arguments_are_checked_before_rounding() {
             expected_reason,
             "{literal}"
         );
+    }
+}
+
+#[test]
+fn raw_argument_rejections_retain_original_token_types() {
+    use serde_json::value::RawValue;
+    use synth_tool_use::replay::replay_json;
+
+    let first = r#"{"name":"list_inventory","args":{}}"#;
+    let second = r#"{"name":"list_inventory","args":{"cursor":2}}"#;
+    let prefix = [first, second];
+    for (pages, name, args) in [
+        (
+            1,
+            "list_inventory",
+            r#"{"cursor":{"$serde_json::private::Number":"2"}}"#,
+        ),
+        (
+            2,
+            "set_category",
+            r#"{"item_id":{"$serde_json::private::Number":"3"},"category":"stationery"}"#,
+        ),
+    ] {
+        let entry = format!(r#"{{"name":"{name}","args":{args}}}"#);
+        let mut proposal = prefix[..pages].to_vec();
+        proposal.push(&entry);
+        let raw: Vec<Box<RawValue>> =
+            serde_json::from_str(&format!("[{}]", proposal.join(","))).unwrap();
+        let result = replay_json(&Task::default(), &raw);
+        assert_eq!(
+            (result.reason, result.first_failed_step),
+            ("invalid_arguments", Some(pages + 1))
+        );
+        let step = &result.steps[pages];
+        assert_eq!(step.tool_call, json!({"name":name,"args_raw":args}));
+        assert_eq!(step.before_sha256, step.after_sha256);
+    }
+}
+
+#[test]
+fn guarded_steps_skip_call_decoding_and_keep_rejection_precedence() {
+    use synth_tool_use::replay::replay_proposal;
+
+    let mut proposal = serde_json::to_value(fixture("success"))
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .clone();
+    let skipped =
+        json!({"name":"list_inventory","args":{},"claimed_observation":vec!["irrelevant"; 1024]});
+    proposal.push(skipped);
+    for (budget, reason) in [(4, "action_budget_exceeded"), (5, "action_after_finish")] {
+        let task = Task {
+            action_budget: budget,
+            ..Task::default()
+        };
+        let result = replay_proposal(&task, &proposal);
+        assert_eq!((result.reason, result.first_failed_step), (reason, Some(5)));
+        assert_eq!(result.steps[4].tool_call, Value::Null);
+        assert_eq!(result.steps[4].before_sha256, result.steps[4].after_sha256);
     }
 }
