@@ -1,0 +1,38 @@
+[
+  {
+    "id": "catalog-101",
+    "family": "calendar-free-catalog-v1",
+    "split": "development",
+    "lineage": "calendar-free-catalog-v1/copper-clips",
+    "seed": 101,
+    "action_budget": 10,
+    "prompt": "Find Copper clips by its exact label. Temporarily set its status to in-review, then restore the original status you observed. Create a separate item with ID 101-new, label Copper clips sample and status sample. Replay that exact create request with the same request_id to confirm it creates only one item. Read the created item by ID before reporting success. Use fresh request IDs for distinct writes. Leave all unrelated records unchanged."
+  },
+  {
+    "id": "catalog-903",
+    "family": "calendar-free-catalog-v1",
+    "split": "held-out",
+    "lineage": "calendar-free-catalog-v1/cedar-trays",
+    "seed": 903,
+    "action_budget": 10,
+    "prompt": "Find Cedar trays by its exact label. Temporarily set its status to inspection, then restore the original status you observed. Create a separate item with ID 903-new, label Cedar trays sample and status display. Replay that exact create request with the same request_id to confirm it creates only one item. Read the created item by ID before reporting success. Use fresh request IDs for distinct writes. Leave all unrelated records unchanged."
+  },
+  {
+    "id": "document-207",
+    "family": "document-bookkeeping-v1",
+    "split": "development",
+    "lineage": "document-bookkeeping-v1/lantern-guide",
+    "seed": 207,
+    "action_budget": 10,
+    "prompt": "Find the source document Lantern guide by its exact label. Preserve the source. Create a working document with ID 207-new, label Lantern guide working copy and title Draft. Read back its draft title before renaming it to Workshop guide. Retry the rename with the same request_id and arguments, then read back the final title before reporting success. Use fresh request IDs for distinct writes. Leave all unrelated records unchanged."
+  },
+  {
+    "id": "document-809",
+    "family": "document-bookkeeping-v1",
+    "split": "held-out",
+    "lineage": "document-bookkeeping-v1/mosaic-notes",
+    "seed": 809,
+    "action_budget": 10,
+    "prompt": "Find the source document Mosaic notes by its exact label. Preserve the source. Create a working document with ID 809-new, label Mosaic notes working copy and title Template. Read back its draft title before renaming it to Field notes. Retry the rename with the same request_id and arguments, then read back the final title before reporting success. Use fresh request IDs for distinct writes. Leave all unrelated records unchanged."
+  }
+]
